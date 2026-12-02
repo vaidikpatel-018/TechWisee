@@ -1,206 +1,333 @@
 import { icon } from '../icons.js';
 import { escapeHtml, formatINR, store } from '../state.js';
 
-export function renderLanding() {
-  const popularCats = store.categories.filter((c) => c.popular).slice(0, 6);
-  const featured = store.featuredProducts.slice(0, 4);
+const LEFT_STREAM_ITEMS = [
+  { img: '/static/images/cat-laptops.jpg', label: 'Laptops', category: 'laptops', size: 'tall' },
+  { img: '/static/images/cat-headphones.jpg', label: 'Headphones', category: 'headphones', size: 'square' },
+  { img: '/static/images/cat-monitors.jpg', label: 'Monitors', category: 'monitors', size: 'wide' },
+  { img: '/static/images/cat-keyboards.jpg', label: 'Keyboards', category: 'keyboards', size: 'tall' },
+  { img: '/static/images/cat-speakers.svg', label: 'Speakers', category: 'speakers', size: 'square' },
+  { img: '/static/images/cat-microphones.jpg', label: 'Microphones', category: 'microphones', size: 'wide' },
+];
 
-  const bentoSpans = ['span-6', 'span-6', 'span-4', 'span-4', 'span-4', 'span-6'];
+const RIGHT_STREAM_ITEMS = [
+  { img: '/static/images/cat-smartphones.jpg', label: 'Smartphones', category: 'smartphones', size: 'tall' },
+  { img: '/static/images/cat-cameras.jpg', label: 'Cameras', category: 'cameras', size: 'wide' },
+  { img: '/static/images/cat-televisions.jpg', label: 'Televisions', category: 'televisions', size: 'square' },
+  { img: '/static/images/cat-mice.jpg', label: 'Mice', category: 'mice', size: 'wide' },
+  { img: '/static/images/cat-tablets.svg', label: 'Tablets', category: 'tablets', size: 'tall' },
+  { img: '/static/images/cat-gaming.svg', label: 'Gaming Gear', category: 'gaming', size: 'square' },
+];
+
+const SUGGESTED_SEARCHES = [
+  'MacBook Air M3',
+  'iPhone 16 Pro',
+  'OLED TV',
+  'Sony XM5',
+  'RTX 4070',
+  'USB-C Monitor',
+  'Keychron',
+];
+
+function renderStreamTrack(items) {
+  const renderSet = (isClone) =>
+    items
+      .map(
+        (item, idx) => `
+      <button
+        type="button"
+        class="stream-card size-${item.size} ${idx % 2 === 1 ? 'offset' : ''}"
+        data-action="search-suggestion"
+        data-query="${escapeHtml(item.label)}"
+        ${isClone ? 'tabindex="-1" aria-hidden="true"' : `aria-label="Explore ${escapeHtml(item.label)}"`}
+      >
+        <img src="${escapeHtml(item.img)}" alt="${isClone ? '' : escapeHtml(item.label)}" />
+        <span class="stream-caption">${escapeHtml(item.label)}</span>
+      </button>
+    `
+      )
+      .join('');
+
+  return `${renderSet(false)}${renderSet(true)}`;
+}
+
+function getDiscoveriesList() {
+  const data = store.discoveries;
+  if (!data) return [];
+  const tab = store.discoveryTab || 'all';
+  if (tab === 'all') return data.featured_mix || [];
+  return (data.buckets && data.buckets[tab]) || [];
+}
+
+function renderDiscoveryCards() {
+  const items = getDiscoveriesList();
+  if (!items.length) {
+    return `<div class="profile-card" style="text-align:center;">Loading catalog discoveries...</div>`;
+  }
 
   return `
-    <section class="hero-section">
-      <div class="container hero-grid">
-        <div>
-          <span class="eyebrow"><span class="dot"></span> TechWise Hardware Advisory</span>
-          <h1 class="hero-title">Find the tech that's right for you.</h1>
-          <p class="hero-subtitle">
-            Tell us what you need. We'll help you discover electronics that actually fit your lifestyle, requirements and budget.
-          </p>
-          <div class="hero-cta-row">
-            <button class="btn btn-accent btn-lg" data-action="go-categories">
-              Find my perfect product ${icon('arrow-right', 18)}
-            </button>
-            <button class="btn btn-secondary btn-lg" data-action="scroll-popular">
-              Explore categories
-            </button>
-          </div>
-          <div class="hero-metrics">
-            <div>
-              <div class="metric-val">12 Categories</div>
-              <div class="metric-label">Laptops to studio mics</div>
-            </div>
-            <div>
-              <div class="metric-val">60–90 sec</div>
-              <div class="metric-label">Conversational guidance</div>
-            </div>
-            <div>
-              <div class="metric-val">Zero Bias</div>
-              <div class="metric-label">Strict constraint protection</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="hero-visual-frame">
-          <img src="/static/images/hero-showcase.jpg" alt="Curated minimalist laptop, smartphone, studio headphones, and mirrorless camera on an architectural studio surface" />
-          <div class="hero-index-bar">
-            <button class="hero-index-item" data-action="start-category" data-category="laptops">
-              <span class="hero-index-num">01 / COMPUTE</span>
-              <span class="hero-index-name">Laptops</span>
-            </button>
-            <button class="hero-index-item" data-action="start-category" data-category="smartphones">
-              <span class="hero-index-num">02 / MOBILE</span>
-              <span class="hero-index-name">Smartphones</span>
-            </button>
-            <button class="hero-index-item" data-action="start-category" data-category="headphones">
-              <span class="hero-index-num">03 / AUDIO</span>
-              <span class="hero-index-name">Headphones</span>
-            </button>
-            <button class="hero-index-item" data-action="start-category" data-category="cameras">
-              <span class="hero-index-num">04 / OPTICS</span>
-              <span class="hero-index-name">Cameras</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="popular-categories">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Category Discovery</span>
-            <h2 class="section-title">Popular Electronics Categories</h2>
-          </div>
-          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-            <p class="section-desc">Each category uses its own domain-tuned questionnaire and scoring weights.</p>
-            <button class="btn btn-secondary" data-action="go-categories">
-              View all 12 ${icon('chevron-right', 16)}
-            </button>
-          </div>
-        </div>
-
-        <div class="bento-categories">
-          ${popularCats
-            .map((cat, idx) => {
-              const span = bentoSpans[idx] || 'span-4';
-              return `
-                <button class="cat-tile ${span}" data-action="start-category" data-category="${escapeHtml(cat.id)}">
-                  <div class="cat-tile-media">
-                    <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
-                  </div>
-                  <div class="cat-tile-body">
-                    <div class="cat-tile-top">
-                      <span class="cat-tile-name">${escapeHtml(cat.name)}</span>
-                      ${icon(cat.icon, 18)}
-                    </div>
-                    <span class="cat-tile-tagline">${escapeHtml(cat.description)}</span>
-                    <div class="cat-tile-meta">
-                      <span>${cat.question_count} adaptive steps</span>
-                      <span>Consult &rarr;</span>
-                    </div>
-                  </div>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Methodology</span>
-            <h2 class="section-title">How TechWise Works</h2>
-          </div>
-          <p class="section-desc">No account required. Move from everyday needs to a transparent shortlist in under two minutes.</p>
-        </div>
-
-        <div class="process-strip">
-          <div class="process-step">
-            <span class="process-num">STEP 01 · CONSULTATION</span>
-            <h3>Conversational requirement capture</h3>
-            <p>Answer one visual question at a time—focused on your workflow, room or carry style, and real deal-breakers rather than raw jargon.</p>
-          </div>
-          <div class="process-step">
-            <span class="process-num">STEP 02 · HARD CONSTRAINTS</span>
-            <h3>Strict filtering before scoring</h3>
-            <p>Mandatory rules like your maximum budget or minimum RAM are enforced first via Pandas boolean filters—so high-priced flagships never sneak in.</p>
-          </div>
-          <div class="process-step">
-            <span class="process-num">STEP 03 · VERDICT</span>
-            <h3>Weighted match &amp; side-by-side comparison</h3>
-            <p>Review personalized explanations, shortlist any two contenders, and inspect meaningful spec leads tailored to your priorities.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Consultant Standard</span>
-            <h2 class="section-title">Why use TechWise?</h2>
-          </div>
-          <p class="section-desc">Built as an honest advisor—not an affiliate storefront chasing commissions.</p>
-        </div>
-
-        <div class="why-split">
-          <div class="why-panel">
-            <span class="eyebrow">Typical E-Commerce Grids</span>
-            <h3 style="font-family:var(--font-display); font-size:21px; margin:12px 0 8px;">Overwhelming &amp; Pay-to-Play</h3>
-            <ul class="why-list" style="color:var(--ink-secondary);">
-              <li>${icon('x', 16)} <span>Sponsored listings crowd the top regardless of fit.</span></li>
-              <li>${icon('x', 16)} <span>Raw checkbox sidebars assume you already know GPU wattages or panel tech.</span></li>
-              <li>${icon('x', 16)} <span>"Recommended" upsells push you ₹25,000 past your actual budget.</span></li>
-              <li>${icon('x', 16)} <span>Spec tables dump 40 numbers without explaining real-world trade-offs.</span></li>
-            </ul>
-          </div>
-
-          <div class="why-panel dark-accent">
-            <span class="eyebrow" style="color:var(--accent);"><span class="dot"></span> TechWise Advisory</span>
-            <h3 style="font-family:var(--font-display); font-size:21px; margin:12px 0 8px;">Requirement-First Engineering</h3>
-            <ul class="why-list">
-              <li>${icon('check', 16)} <span>Mandatory constraints are strictly honored—or clearly diagnosed if 0 items qualify.</span></li>
-              <li>${icon('check', 16)} <span>Category-specific weights: camera metrics for phones, room light for TVs, capsule rejection for mics.</span></li>
-              <li>${icon('check', 16)} <span>Balanced pros, caveats, and context-aware comparison verdicts.</span></li>
-              <li>${icon('check', 16)} <span>Transparent demonstration catalog with zero fake live-price claims.</span></li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Demonstration Catalog Preview</span>
-            <h2 class="section-title">Featured Electronics</h2>
-          </div>
-          <p class="section-desc">Hardware entries across categories with verified Indian market reference pricing (INR ₹).</p>
-        </div>
-
-        <div class="featured-grid">
-          ${featured
-            .map(
-              (p) => `
-              <div class="mini-prod-card">
-                <div class="mini-prod-img">
-                  <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" loading="lazy" />
+    <div class="discoveries-grid">
+      ${items
+        .map((entry) => {
+          const p = entry.product;
+          const isCompared = store.compareIds.includes(p.id);
+          return `
+            <article class="disc-card">
+              <div class="disc-media" data-action="open-product" data-id="${escapeHtml(p.id)}" role="button" tabindex="0">
+                <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" loading="lazy" />
+                <span class="disc-badge">${escapeHtml(entry.badge)}</span>
+              </div>
+              <div class="disc-body">
+                <div class="disc-meta-row">
+                  <span class="mono" style="text-transform:uppercase;">${escapeHtml(p.brand)} · ${escapeHtml(p.category)}</span>
+                  <span class="mono" style="display:inline-flex; align-items:center; gap:4px; color:var(--ink-secondary);">
+                    ${icon('star', 12)} ${p.rating}
+                  </span>
                 </div>
-                <div class="mini-prod-body">
-                  <span class="mini-prod-cat">${escapeHtml(p.category)} · Demo Data</span>
-                  <div class="mini-prod-title">${escapeHtml(p.full_name)}</div>
-                  <p style="margin:0; font-size:13px; color:var(--ink-secondary); line-height:1.45;">${escapeHtml(p.description)}</p>
-                  <div class="mini-prod-price" style="display:flex; justify-content:space-between; align-items:center;">
-                    <span>${formatINR(p.price)} <span style="font-size:10.5px; font-weight:400; color:var(--ink-muted);">INR</span></span>
-                    <button class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">Specs</button>
+                <h3 class="disc-title">
+                  <button type="button" class="disc-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
+                    ${escapeHtml(p.full_name)}
+                  </button>
+                </h3>
+                <p class="disc-reason">${escapeHtml(entry.reason)}</p>
+
+                <div class="disc-footer">
+                  <div>
+                    <div class="disc-price">${formatINR(p.price)}</div>
+                    ${
+                      entry.has_price_radar && entry.radar_lowest_price
+                        ? `<div class="disc-radar-hint">
+                            ${icon('trending-down', 12)} Radar from ${formatINR(entry.radar_lowest_price)}
+                          </div>`
+                        : `<div class="mono" style="font-size:11px; color:var(--ink-muted);">Reference price (Demo)</div>`
+                    }
+                  </div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      style="width:32px; height:32px;"
+                      data-action="toggle-compare"
+                      data-id="${escapeHtml(p.id)}"
+                      data-category="${escapeHtml(p.category)}"
+                      title="${isCompared ? 'Remove from compare' : 'Add to compare'}"
+                      aria-label="${isCompared ? 'Remove from compare' : 'Add to compare'}"
+                    >
+                      ${icon('git-compare', 14)}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">
+                      Details
+                    </button>
                   </div>
                 </div>
               </div>
+            </article>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function renderRadarPreviewCards() {
+  const items = (store.priceRadarData?.items || []).slice(0, 3);
+  if (!items.length) return '';
+
+  return items
+    .map(({ product, radar }) => {
+      const lowest = radar.lowest_offer;
+      return `
+        <div class="radar-mini-card" data-action="open-product" data-id="${escapeHtml(product.id)}" role="button" tabindex="0">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div>
+              <div class="mono" style="font-size:11px; color:var(--ink-muted); text-transform:uppercase;">${escapeHtml(product.brand)} · ${radar.retailer_count} retailers</div>
+              <div style="font-family:var(--font-display); font-weight:700; font-size:16px; margin-top:2px;">${escapeHtml(product.full_name)}</div>
+              <div style="font-size:12px; color:var(--ink-secondary); margin-top:3px;">${escapeHtml(radar.variant_label || '')}</div>
+            </div>
+            ${
+              radar.potential_savings > 0
+                ? `<span class="savings-pill">Save ${formatINR(radar.potential_savings)}</span>`
+                : ''
+            }
+          </div>
+          <div class="radar-mini-offers">
+            ${radar.offers
+              .slice(0, 3)
+              .map(
+                (o) => `
+                <div class="radar-mini-row ${o.is_lowest ? 'best' : ''}">
+                  <span>${escapeHtml(o.retailer)}</span>
+                  <span class="mono" style="font-weight:600;">${formatINR(o.price)}</span>
+                </div>
+              `
+              )
+              .join('')}
+          </div>
+          ${
+            lowest
+              ? `<div class="mono" style="font-size:11px; color:var(--emerald); margin-top:8px;">Lowest demo offer: ${escapeHtml(lowest.retailer)} (${escapeHtml(lowest.availability)})</div>`
+              : ''
+          }
+        </div>
+      `;
+    })
+    .join('');
+}
+
+export function renderLanding() {
+  const discoveryTabs = [
+    { id: 'all', label: 'All Discoveries' },
+    { id: 'popular', label: 'Popular' },
+    { id: 'good_value', label: 'Good Value' },
+    { id: 'discoveries', label: 'Interesting Finds' },
+    { id: 'worth_exploring', label: 'Worth Exploring' },
+  ];
+
+  return `
+    <section class="hero-discovery">
+      <div class="hero-stream hero-stream-left" aria-hidden="true">
+        <div class="stream-track stream-up">
+          ${renderStreamTrack(LEFT_STREAM_ITEMS)}
+        </div>
+      </div>
+
+      <div class="hero-stream hero-stream-right" aria-hidden="true">
+        <div class="stream-track stream-down">
+          ${renderStreamTrack(RIGHT_STREAM_ITEMS)}
+        </div>
+      </div>
+
+      <div class="container hero-center-wrap">
+        <div class="hero-center-box">
+          <div class="hero-masthead">
+            <span class="eyebrow"><span class="dot"></span> TechWisee · Electronics Discovery &amp; Price Intelligence</span>
+          </div>
+
+          <h1 class="hero-headline">Find the tech that fits your life.</h1>
+          <p class="hero-lead">
+            Explore electronics, compare prices and discover products that actually match your needs.
+          </p>
+
+          <form class="hero-search-form" data-action="hero-search-submit" role="search" aria-label="Search electronics">
+            <span class="hero-search-icon">${icon('search', 20)}</span>
+            <input
+              id="hero-search-input"
+              type="search"
+              class="hero-search-input"
+              placeholder="Search laptops, iPhone 16 Pro, OLED TV, RTX 4070, Sony XM5..."
+              value="${escapeHtml(store.heroSearchQuery)}"
+              data-action="hero-search-input"
+              autocomplete="off"
+              aria-label="Search electronics by name, brand, model, or spec"
+            />
+            <button type="submit" class="btn btn-accent hero-search-btn">
+              Search ${icon('arrow-right', 16)}
+            </button>
+          </form>
+
+          <div class="hero-suggestions" aria-label="Suggested searches">
+            <span class="mono" style="font-size:11px; color:var(--ink-muted);">Popular:</span>
+            ${SUGGESTED_SEARCHES.map(
+              (term) => `
+              <button
+                type="button"
+                class="suggest-chip"
+                data-action="search-suggestion"
+                data-query="${escapeHtml(term)}"
+              >
+                ${escapeHtml(term)}
+              </button>
+            `
+            ).join('')}
+          </div>
+
+          <div class="hero-quick-links">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="go-match">
+              ${icon('sliders', 15)} Find My Match
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="go-price-radar">
+              ${icon('radar', 15)} Price Radar
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="scroll-discoveries">
+              Today's Discoveries ${icon('chevron-right', 15)}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="todays-discoveries">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="eyebrow"><span class="dot"></span> Editorial Curation</span>
+            <h2 class="section-title">Today's Tech Discoveries</h2>
+          </div>
+          <p class="section-desc">
+            A balanced mix of popular hardware, strong-value picks, standout engineering, and models with cross-retailer Price Radar insights.
+          </p>
+        </div>
+
+        <div class="filter-pills" style="margin-top:0; margin-bottom:24px;" role="tablist" aria-label="Filter discoveries">
+          ${discoveryTabs
+            .map(
+              (t) => `
+              <button
+                type="button"
+                class="pill-btn ${store.discoveryTab === t.id ? 'active' : ''}"
+                data-action="set-discovery-tab"
+                data-tab="${t.id}"
+                role="tab"
+                aria-selected="${store.discoveryTab === t.id}"
+              >
+                ${escapeHtml(t.label)}
+              </button>
+            `
+            )
+            .join('')}
+        </div>
+
+        <div id="discoveries-grid-wrap">
+          ${renderDiscoveryCards()}
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="explore-categories">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="eyebrow"><span class="dot"></span> All ${store.categories.length} Categories</span>
+            <h2 class="section-title">Explore Categories</h2>
+          </div>
+          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+            <p class="section-desc">Browse every hardware category—each backed by tailored specs, comparisons, and adaptive guidance.</p>
+            <button type="button" class="btn btn-secondary" data-action="go-categories">
+              Open Directory ${icon('chevron-right', 16)}
+            </button>
+          </div>
+        </div>
+
+        <div class="explore-categories-grid">
+          ${store.categories
+            .map(
+              (cat) => `
+              <button type="button" class="cat-editorial-card" data-action="start-category" data-category="${escapeHtml(cat.id)}">
+                <div class="cat-editorial-media">
+                  <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
+                </div>
+                <div class="cat-editorial-body">
+                  <div class="cat-tile-top">
+                    <span class="cat-editorial-name">${escapeHtml(cat.name)}</span>
+                    <span style="color:var(--ink-muted);">${icon(cat.icon, 17)}</span>
+                  </div>
+                  <div class="cat-editorial-tagline">${escapeHtml(cat.tagline)}</div>
+                  <div class="cat-editorial-meta">
+                    <span>${cat.question_count} guided steps</span>
+                    <span class="cat-editorial-go">Explore &rarr;</span>
+                  </div>
+                </div>
+              </button>
             `
             )
             .join('')}
@@ -208,45 +335,129 @@ export function renderLanding() {
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" id="find-my-match-intro">
       <div class="container">
-        <div class="engine-card">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Python Recommendation Architecture</span>
-            <h2 class="section-title" style="margin-bottom:14px;">Personalized Scoring, Explained Honestly</h2>
-            <p style="color:var(--ink-secondary); margin:0 0 20px;">
-              Under the hood, TechWise runs a structured Python pipeline powered by <strong>Pandas</strong>, <strong>NumPy</strong>, and <strong>Scikit-learn</strong>. Instead of claiming black-box AI magic, every score is derived from strict constraint filtering, min-max normalized specs, configurable category weights, and cosine similarity alignment.
+        <div class="match-banner">
+          <div class="match-banner-copy">
+            <span class="eyebrow"><span class="dot"></span> Optional Guided Consultation</span>
+            <h2 class="section-title" style="margin-top:10px;">Not sure what to buy?</h2>
+            <p class="match-banner-text">
+              Tell us what you need, and we'll help you find electronics that fit your budget and preferences.
             </p>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button class="btn btn-primary" data-action="go-categories">Start Consultation</button>
-              <button class="btn btn-secondary" data-action="go-setup">Preview "Build My Setup"</button>
+            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:22px;">
+              <button type="button" class="btn btn-accent btn-lg" data-action="go-match">
+                Find My Match ${icon('arrow-right', 18)}
+              </button>
+              <button type="button" class="btn btn-secondary btn-lg" data-action="go-compare">
+                ${icon('git-compare', 16)} Compare Two Models
+              </button>
             </div>
           </div>
 
-          <div class="engine-pipeline">
+          <div class="match-pillars">
             <div class="pipe-row">
-              <span><strong>1.</strong> Separate strict rules vs. soft preferences</span>
-              <span class="pipe-tag">Profiler</span>
+              <span><strong>01.</strong> Answer one visual question at a time (or skip any)</span>
+              <span class="pipe-tag">60–90s</span>
             </div>
             <div class="pipe-row">
-              <span><strong>2.</strong> Filter out budget &amp; spec violations</span>
-              <span class="pipe-tag">Pandas Mask</span>
+              <span><strong>02.</strong> Lock mandatory rules like max budget or min RAM</span>
+              <span class="pipe-tag">Pandas Filter</span>
             </div>
             <div class="pipe-row">
-              <span><strong>3.</strong> Normalize category-specific metrics</span>
-              <span class="pipe-tag">MinMaxScaler</span>
+              <span><strong>03.</strong> Inspect ranked fit scores, pros, and trade-offs</span>
+              <span class="pipe-tag">Cosine Fit</span>
             </div>
-            <div class="pipe-row">
-              <span><strong>4.</strong> Weighted score + cosine vector fit</span>
-              <span class="pipe-tag">Scikit-learn</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="price-radar-intro">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="eyebrow"><span class="dot"></span> Cross-Retailer Comparison (Demo)</span>
+            <h2 class="section-title">Price Radar</h2>
+          </div>
+          <p class="section-desc">
+            Compare the exact same product, model, and configuration across Amazon India, Flipkart, Croma, and Reliance Digital to spot lower prices and verified savings.
+          </p>
+        </div>
+
+        <div class="radar-intro-shell">
+          <div class="radar-mini-grid">
+            ${renderRadarPreviewCards()}
+          </div>
+
+          <div class="radar-intro-footer">
+            <div style="font-size:13px; color:var(--ink-secondary);">
+              <strong>Transparency:</strong> Price Radar currently uses clearly labelled illustrative demonstration listings—no live retail scraping is claimed.
             </div>
-            <div class="pipe-row">
-              <span><strong>5.</strong> Generate factual reasons &amp; trade-offs</span>
-              <span class="pipe-tag">Explainer</span>
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" data-action="go-price-radar">
+                ${icon('radar', 16)} Explore Price Radar
+              </button>
+              <button type="button" class="btn btn-secondary" data-action="open-search">
+                ${icon('search', 15)} Search a Product
+              </button>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="best-time-intro">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <span class="eyebrow"><span class="dot"></span> Seasonal &amp; History Advisory</span>
+            <h2 class="section-title">Best Time to Buy</h2>
+          </div>
+          <p class="section-desc">
+            See whether a product's current reference price sits near its recorded low or ahead of a seasonal window—telling you whether to buy now, wait, or monitor.
+          </p>
+        </div>
+
+        <div class="timing-preview-grid">
+          <div class="timing-preview-card" data-action="open-product" data-id="lap-air-m3-13" role="button" tabindex="0">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span class="mono" style="font-size:11px; color:var(--ink-muted);">PRODUCT HISTORY</span>
+              <span class="action-badge action-buy">BUY NOW / WAIT</span>
+            </div>
+            <h3>Recorded Price Curve Analysis</h3>
+            <p>
+              When 6+ months of reference price points exist, TechWisee compares today's price to the recorded low, average, and seasonal peaks.
+            </p>
+            <span class="cat-editorial-go">Inspect MacBook Air 13 timing &rarr;</span>
+          </div>
+
+          <div class="timing-preview-card" data-action="open-product" data-id="tv-lg-c4-55" role="button" tabindex="0">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span class="mono" style="font-size:11px; color:var(--ink-muted);">SEASONAL PATTERNS</span>
+              <span class="action-badge action-monitor">MONITOR</span>
+            </div>
+            <h3>Category Buying Windows</h3>
+            <p>
+              Separates category-level Indian sale cycles (mid-year tech sales, festive Q4 events) from product-specific history—never claiming guaranteed future discounts.
+            </p>
+            <span class="cat-editorial-go">Inspect LG OLED C4 timing &rarr;</span>
+          </div>
+
+          <div class="timing-preview-card" data-action="open-product" data-id="kb-keychron-q1-max" role="button" tabindex="0">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span class="mono" style="font-size:11px; color:var(--ink-muted);">HONEST COVERAGE</span>
+              <span class="confidence-pill">Confidence: Low</span>
+            </div>
+            <h3>Zero Fabricated Predictions</h3>
+            <p>
+              If sufficient product history isn't available yet, TechWisee states <em>"Not enough price history to predict yet."</em> rather than inventing fake trends.
+            </p>
+            <span class="cat-editorial-go">See example on Keychron Q1 Max &rarr;</span>
           </div>
         </div>
       </div>
     </section>
   `;
 }
+
+export { renderDiscoveryCards };

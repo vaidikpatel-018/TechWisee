@@ -1,5 +1,5 @@
 """
-TechWise Content-Based Recommendation Engine.
+TechWisee Content-Based Recommendation Engine.
 
 Built with Pandas, NumPy, and Scikit-learn:
 1. Separates strict mandatory constraints from weighted soft preferences.
@@ -460,7 +460,7 @@ def recommend_products(
                 ],
             },
             "methodology": {
-                "engine": "TechWise Content-Based Engine (Pandas + NumPy + Scikit-learn Cosine Similarity)",
+                "engine": "TechWisee Content-Based Engine (Pandas + NumPy + Scikit-learn Cosine Similarity)",
                 "is_trained_ml": False,
                 "active_weights": _compute_dynamic_weights(category_id, answers),
             },
@@ -623,7 +623,7 @@ def recommend_products(
         "recommendations": top_items,
         "fallback": {"triggered": False},
         "methodology": {
-            "engine": "TechWise Content-Based Engine (Pandas Filtering + MinMax Normalization + Scikit-learn Cosine Similarity)",
+            "engine": "TechWisee Content-Based Engine (Pandas Filtering + MinMax Normalization + Scikit-learn Cosine Similarity)",
             "is_trained_ml": False,
             "active_weights": {k: round(v, 3) for k, v in weights.items()},
         },

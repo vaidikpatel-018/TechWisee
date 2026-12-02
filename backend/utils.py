@@ -1,5 +1,5 @@
 """
-Shared formatting utilities for TechWise.
+Shared formatting utilities for TechWisee.
 """
 
 

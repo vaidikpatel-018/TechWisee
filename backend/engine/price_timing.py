@@ -1,5 +1,5 @@
 """
-TechWise Best Time to Buy — Price Timing & Seasonal Advisory Engine.
+TechWisee Best Time to Buy — Price Timing & Seasonal Advisory Engine.
 
 Architecture note:
 Intentionally decoupled from the recommendation (recommender.py) and comparison

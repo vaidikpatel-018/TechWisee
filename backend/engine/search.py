@@ -1,0 +1,402 @@
+"""
+TechWisee Intelligent Catalog Search Engine.
+
+Supports:
+- Exact product matches prioritized first.
+- Partial searches, model numbers (e.g. 'rtx4070', 'xm5', 'a7iv'), and brand names.
+- Typo/spelling-tolerant fuzzy matching via SequenceMatcher.
+- Similar products in the same category and cross-brand alternatives.
+- Suggested searches and contextual personalization invitations.
+"""
+
+from difflib import SequenceMatcher
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.categories.registry import CATEGORIES
+from backend.data.catalog import PRODUCTS, get_products_by_category
+from backend.data.price_radar import get_radar_entry
+
+
+SUGGESTED_QUERIES: List[Dict[str, str]] = [
+    {"query": "MacBook Air M3", "label": "MacBook Air M3"},
+    {"query": "iPhone 16 Pro", "label": "iPhone 16 Pro"},
+    {"query": "OLED TV", "label": "OLED TV"},
+    {"query": "Sony XM5", "label": "Sony XM5"},
+    {"query": "RTX 4070", "label": "RTX 4070"},
+    {"query": "USB-C Monitor", "label": "USB-C Monitor"},
+    {"query": "Keychron", "label": "Keychron"},
+    {"query": "Camera", "label": "Mirrorless Cameras"},
+]
+
+CATEGORY_ALIASES: Dict[str, str] = {
+    "laptop": "laptops",
+    "laptops": "laptops",
+    "notebook": "laptops",
+    "macbook": "laptops",
+    "phone": "smartphones",
+    "phones": "smartphones",
+    "smartphone": "smartphones",
+    "smartphones": "smartphones",
+    "mobile": "smartphones",
+    "tv": "televisions",
+    "tvs": "televisions",
+    "television": "televisions",
+    "televisions": "televisions",
+    "oled": "televisions",
+    "monitor": "monitors",
+    "monitors": "monitors",
+    "display": "monitors",
+    "camera": "cameras",
+    "cameras": "cameras",
+    "mirrorless": "cameras",
+    "headphone": "headphones",
+    "headphones": "headphones",
+    "earbud": "headphones",
+    "earbuds": "headphones",
+    "anc": "headphones",
+    "mic": "microphones",
+    "mics": "microphones",
+    "microphone": "microphones",
+    "microphones": "microphones",
+    "keyboard": "keyboards",
+    "keyboards": "keyboards",
+    "mouse": "mice",
+    "mice": "mice",
+    "speaker": "speakers",
+    "speakers": "speakers",
+    "tablet": "tablets",
+    "tablets": "tablets",
+    "ipad": "tablets",
+    "gaming": "gaming",
+    "controller": "gaming",
+    "gamepad": "gaming",
+}
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def _tokens(text: str) -> List[str]:
+    return [t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if t]
+
+
+def _product_searchable_fields(product: Dict[str, Any]) -> Dict[str, Any]:
+    cat_obj = CATEGORIES.get(product["category"], {})
+    spec_text = " ".join(str(v) for v in product.get("specs", {}).values())
+    highlight_text = " ".join(product.get("highlights", []))
+    combined = " ".join([
+        product["id"],
+        product["brand"],
+        product["model"],
+        product["full_name"],
+        product["category"],
+        cat_obj.get("name", ""),
+        spec_text,
+        highlight_text,
+        product.get("description", ""),
+    ])
+    return {
+        "full_name_low": _norm(product["full_name"]),
+        "model_low": _norm(product["model"]),
+        "brand_low": _norm(product["brand"]),
+        "id_low": _norm(product["id"]),
+        "cat_low": _norm(f"{product['category']} {cat_obj.get('name', '')}"),
+        "specs_low": _norm(spec_text),
+        "desc_low": _norm(f"{highlight_text} {product.get('description', '')}"),
+        "compact_name": _compact(f"{product['full_name']} {product['id']}"),
+        "compact_specs": _compact(spec_text),
+        "tokens": list(dict.fromkeys(_tokens(combined))),
+        "name_tokens": list(dict.fromkeys(_tokens(f"{product['full_name']} {product['brand']} {product['model']}"))),
+    }
+
+
+def _score_product(product: Dict[str, Any], raw_query: str) -> Tuple[float, str, Optional[str]]:
+    """
+    Return (score, match_tier, corrected_token_hint).
+    Higher score = stronger match. Score == 0 means non-match.
+    """
+    q_low = _norm(raw_query)
+    if not q_low:
+        return (1.0, "catalog", None)
+
+    q_compact = _compact(raw_query)
+    q_tokens = _tokens(raw_query)
+    f = _product_searchable_fields(product)
+
+    # Tier 1: Exact name / model / ID / exact phrase in name
+    if q_low in (f["id_low"], f["full_name_low"], f["model_low"]):
+        return (1000.0 + product["rating"], "exact", None)
+    if q_compact and q_compact in (_compact(product["full_name"]), _compact(product["model"]), _compact(product["id"])):
+        return (960.0 + product["rating"], "exact", None)
+    if len(q_low) >= 3 and q_low in f["full_name_low"]:
+        pos_bonus = 40.0 if f["full_name_low"].startswith(q_low) else 20.0
+        return (860.0 + pos_bonus + product["rating"], "exact", None)
+
+    # Exact brand or category alias match
+    if q_low == f["brand_low"]:
+        return (780.0 + product["rating"], "exact_brand", None)
+    if CATEGORY_ALIASES.get(q_low) == product["category"]:
+        return (720.0 + product["rating"], "exact_category", None)
+
+    # Spec or description exact substring (e.g. "RTX 4070", "USB-C")
+    if len(q_low) >= 2 and (q_low in f["specs_low"] or (len(q_compact) >= 3 and q_compact in f["compact_specs"])):
+        return (680.0 + product["rating"], "spec_match", None)
+
+    if not q_tokens:
+        return (0.0, "none", None)
+
+    # Token-by-token evaluation (supports partial tokens, model numbers, and typos)
+    token_scores: List[float] = []
+    fuzzy_corrections: List[str] = []
+    exact_token_hits = 0
+    partial_token_hits = 0
+    fuzzy_token_hits = 0
+
+    for qt in q_tokens:
+        best_tok_score = 0.0
+        best_correction: Optional[str] = None
+        qt_compact = _compact(qt)
+
+        # Check exact / substring token hits in name tokens first
+        if any(nt == qt for nt in f["name_tokens"]):
+            best_tok_score = 120.0
+            exact_token_hits += 1
+        elif any(nt.startswith(qt) or qt in nt for nt in f["name_tokens"] if len(qt) >= 2):
+            best_tok_score = 92.0
+            partial_token_hits += 1
+        elif qt_compact and len(qt_compact) >= 2 and qt_compact in f["compact_name"]:
+            best_tok_score = 95.0
+            partial_token_hits += 1
+        elif any(t == qt for t in f["tokens"]):
+            best_tok_score = 75.0
+            exact_token_hits += 1
+        elif len(qt) >= 3 and any(qt in t for t in f["tokens"]):
+            best_tok_score = 62.0
+            partial_token_hits += 1
+        elif len(qt) >= 4:
+            # Fuzzy typo tolerance against name/brand/model/category tokens
+            best_ratio = 0.0
+            best_cand = ""
+            for cand in f["name_tokens"] + _tokens(f["cat_low"]):
+                if abs(len(cand) - len(qt)) > 3:
+                    continue
+                ratio = SequenceMatcher(None, qt, cand).ratio()
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_cand = cand
+            if best_ratio >= 0.74:
+                best_tok_score = 52.0 * best_ratio
+                fuzzy_token_hits += 1
+                if best_cand and best_cand != qt:
+                    best_correction = best_cand
+
+        if best_tok_score > 0:
+            token_scores.append(best_tok_score)
+            if best_correction:
+                fuzzy_corrections.append(best_correction)
+
+    if not token_scores:
+        return (0.0, "none", None)
+
+    coverage = len(token_scores) / len(q_tokens)
+    # Require strong coverage for multi-word queries so unrelated single common words don't flood
+    if len(q_tokens) >= 2 and coverage < 0.5:
+        return (0.0, "none", None)
+    if len(q_tokens) == 1 and len(q_tokens[0]) <= 2 and exact_token_hits == 0 and partial_token_hits == 0:
+        return (0.0, "none", None)
+
+    total_score = (sum(token_scores) * coverage) + (exact_token_hits * 30.0) + product["rating"]
+    if exact_token_hits == len(q_tokens) and coverage == 1.0:
+        tier = "exact" if any(t in f["name_tokens"] for t in q_tokens) else "partial"
+        total_score += 200.0
+    elif fuzzy_token_hits > 0 and exact_token_hits == 0 and partial_token_hits == 0:
+        tier = "fuzzy"
+    else:
+        tier = "partial"
+
+    hint = " ".join(dict.fromkeys(fuzzy_corrections)) if fuzzy_corrections else None
+    return (total_score, tier, hint)
+
+
+def _with_search_meta(product: Dict[str, Any], tier: str) -> Dict[str, Any]:
+    radar = get_radar_entry(product["id"])
+    lowest_radar_price = min((o["price"] for o in radar["offers"]), default=None) if radar else None
+    return {
+        **product,
+        "match_tier": tier,
+        "has_price_radar": bool(radar),
+        "radar_lowest_price": lowest_radar_price,
+    }
+
+
+def rank_products_by_query(products: List[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
+    """Filter and rank a list of products with exact matches first and fuzzy fallback."""
+    if not (query or "").strip():
+        return list(products)
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for p in products:
+        score, _, _ = _score_product(p, query)
+        if score > 0:
+            scored.append((score, p))
+    scored.sort(key=lambda pair: (-pair[0], -pair[1]["rating"], pair[1]["price"]))
+    return [p for _, p in scored]
+
+
+def search_catalog(
+    query: str = "",
+    category_id: Optional[str] = None,
+    max_price: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Perform structured catalog search returning:
+    - exact_matches (exact, model-number, partial, and fuzzy matches ranked exact-first)
+    - similar_in_category (products from the same category as the top match)
+    - cross_brand_alternatives (other brands in the same category)
+    - personalization_prompt (contextual invitation to use Find My Match)
+    - suggested_queries & typo hints
+    """
+    q = (query or "").strip()
+    pool = get_products_by_category(category_id) if (category_id and category_id in CATEGORIES) else list(PRODUCTS)
+    if max_price is not None:
+        pool = [p for p in pool if p["price"] <= max_price]
+
+    if not q:
+        popular = sorted(pool, key=lambda p: (-p["rating"], -p["review_count"]))[:12]
+        return {
+            "query": "",
+            "exact_matches": [_with_search_meta(p, "popular") for p in popular],
+            "similar_in_category": [],
+            "cross_brand_alternatives": [],
+            "primary_category": category_id if category_id in CATEGORIES else None,
+            "did_you_mean": None,
+            "personalization_prompt": (
+                {
+                    "category_id": category_id,
+                    "category_name": CATEGORIES[category_id]["name"],
+                    "title": f"Personalize {CATEGORIES[category_id]['name']} picks",
+                    "description": f"Answer a few quick questions to filter {CATEGORIES[category_id]['name']} by your exact workflow and budget.",
+                    "cta_label": "Find My Match",
+                }
+                if category_id and category_id in CATEGORIES
+                else {
+                    "category_id": None,
+                    "category_name": "Electronics",
+                    "title": "Not sure which specs matter most?",
+                    "description": "Use Find My Match to narrow all 12 categories by real-world usage and strict budget.",
+                    "cta_label": "Find My Match",
+                }
+            ),
+            "suggested_queries": SUGGESTED_QUERIES,
+            "total_matches": len(popular),
+            "is_demo_data": True,
+        }
+
+    scored_items: List[Tuple[float, str, Optional[str], Dict[str, Any]]] = []
+    for p in pool:
+        score, tier, hint = _score_product(p, q)
+        if score > 0:
+            scored_items.append((score, tier, hint, p))
+
+    scored_items.sort(key=lambda item: (-item[0], -item[3]["rating"], -item[3]["review_count"]))
+
+    # When exact name/model matches exist, filter out weak cross-category partial matches
+    # (e.g. "iPhone 16 Pro" matching a laptop via "16 GB RAM" + "Pro")
+    if scored_items and scored_items[0][1] == "exact":
+        top_cat = scored_items[0][3]["category"]
+        scored_items = [
+            item for item in scored_items
+            if item[1] in ("exact", "exact_brand", "spec_match")
+            or (item[3]["category"] == top_cat and item[0] >= 180.0)
+        ]
+
+    exact_matches = [_with_search_meta(item[3], item[1]) for item in scored_items[:12]]
+    matched_ids = {p["id"] for p in exact_matches}
+
+    # Determine did_you_mean hint when results relied on fuzzy spelling correction
+    did_you_mean: Optional[str] = None
+    if scored_items and all(item[1] == "fuzzy" for item in scored_items[:3]):
+        hints = [item[2] for item in scored_items if item[2]]
+        if hints:
+            did_you_mean = hints[0]
+
+    # Similar products in the same category + cross-brand alternatives
+    similar_in_category: List[Dict[str, Any]] = []
+    cross_brand_alternatives: List[Dict[str, Any]] = []
+    primary_cat_id: Optional[str] = category_id if category_id in CATEGORIES else None
+
+    if exact_matches:
+        anchor = exact_matches[0]
+        primary_cat_id = anchor["category"]
+        anchor_price = anchor["price"]
+        anchor_brand = anchor["brand"]
+
+        cat_peers = [p for p in get_products_by_category(primary_cat_id) if p["id"] not in matched_ids]
+        if max_price is not None:
+            cat_peers = [p for p in cat_peers if p["price"] <= max_price]
+
+        # Score peers by price closeness + rating quality
+        def _peer_rank(peer: Dict[str, Any]) -> float:
+            price_diff_ratio = abs(peer["price"] - anchor_price) / max(anchor_price, 1)
+            return (peer["rating"] * 2.0) - (price_diff_ratio * 3.5)
+
+        ranked_peers = sorted(cat_peers, key=_peer_rank, reverse=True)
+        similar_in_category = [_with_search_meta(p, "similar") for p in ranked_peers[:4]]
+
+        similar_ids = {p["id"] for p in similar_in_category}
+        other_brands = [
+            p
+            for p in ranked_peers
+            if p["brand"].lower() != anchor_brand.lower() and p["id"] not in similar_ids
+        ]
+        # If all non-similar peers were exhausted, allow other-brand items from ranked_peers too
+        if len(other_brands) < 3:
+            other_brands = [p for p in ranked_peers if p["brand"].lower() != anchor_brand.lower()]
+        cross_brand_alternatives = [_with_search_meta(p, "alternative_brand") for p in other_brands[:4]]
+
+    elif not primary_cat_id:
+        # Check if query resembles a category name via fuzzy ratio for helpful empty-state prompt
+        q_low = _norm(q)
+        for alias, cid in CATEGORY_ALIASES.items():
+            if SequenceMatcher(None, q_low, alias).ratio() >= 0.72:
+                primary_cat_id = cid
+                break
+
+    cat_meta = CATEGORIES.get(primary_cat_id) if primary_cat_id else None
+    personalization_prompt = (
+        {
+            "category_id": primary_cat_id,
+            "category_name": cat_meta["name"],
+            "title": f"Tailor {cat_meta['name']} to your exact budget & use",
+            "description": (
+                f"Answer a quick 60-second {cat_meta['name']} questionnaire so TechWisee can enforce your must-haves and score matches."
+            ),
+            "cta_label": f"Find My {cat_meta['name']} Match",
+        }
+        if cat_meta
+        else {
+            "category_id": None,
+            "category_name": "Electronics",
+            "title": "Not sure what specs fit your routine?",
+            "description": "Try Find My Match to get ranked recommendations across 12 categories with strict budget protection.",
+            "cta_label": "Find My Match",
+        }
+    )
+
+    return {
+        "query": q,
+        "exact_matches": exact_matches,
+        "similar_in_category": similar_in_category,
+        "cross_brand_alternatives": cross_brand_alternatives,
+        "primary_category": primary_cat_id,
+        "did_you_mean": did_you_mean,
+        "personalization_prompt": personalization_prompt,
+        "suggested_queries": SUGGESTED_QUERIES,
+        "total_matches": len(scored_items),
+        "is_demo_data": True,
+    }

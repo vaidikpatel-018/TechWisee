@@ -1,6 +1,7 @@
 """
-TechWise — Intelligent Electronics Recommendation Platform
-Flask application serving the Python recommendation/comparison API and SPA frontend.
+TechWisee — Intelligent Electronics Discovery & Decision-Support Platform
+Flask application serving the Python recommendation, search, Price Radar,
+comparison, and Best Time to Buy APIs alongside the modular SPA frontend.
 """
 
 import os
@@ -9,28 +10,16 @@ from flask import Flask, jsonify, render_template, request, send_from_directory
 from backend.categories.registry import CATEGORIES, list_categories_summary
 from backend.data.catalog import DATA_SOURCE, LAST_UPDATED, PRODUCTS, get_product_by_id, get_products_by_category
 from backend.engine.comparator import compare_products
+from backend.engine.discoveries import get_todays_discoveries
+from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
 from backend.engine.price_timing import predict_best_time_to_buy
 from backend.engine.profiler import build_tech_profile
 from backend.engine.recommender import recommend_products
+from backend.engine.search import rank_products_by_query, search_catalog
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
-
-# Fallback map for studio photography generated alongside this workspace
-STUDIO_FALLBACK_DIR = r"C:\Users\patel\.gemini\antigravity-cli\brain\13aa009d-09a2-437d-a089-258899cbdbba"
-STUDIO_FALLBACK_MAP = {
-    "hero-showcase.jpg": "hero_tech_studio_v2_1796188603964.jpg",
-    "cat-laptops.jpg": "minimalist_aluminum_laptop_1796188554769.jpg",
-    "cat-smartphones.jpg": "matte_graphite_smartphone_studio_1796188538056.jpg",
-    "cat-headphones.jpg": "minimalist_studio_headphones_1796188572446.jpg",
-    "cat-cameras.jpg": "minimalist_matte_black_camera_notext_1796188690705.jpg",
-    "cat-televisions.jpg": "minimalist_oled_tv_studio_1796188666121.jpg",
-    "cat-monitors.jpg": "creator_studio_monitor_1796188673191.jpg",
-    "cat-microphones.jpg": "studio_condenser_mic_1796188670058.jpg",
-    "cat-keyboards.jpg": "minimalist_75_keyboard_1796188819598.jpg",
-    "cat-mice.jpg": "ergonomic_charcoal_mouse_1796188824858.jpg",
-}
 
 app = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATE_DIR)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -54,9 +43,6 @@ def serve_image(filename: str):
     local_path = os.path.join(local_img_dir, filename)
     if os.path.isfile(local_path):
         return send_from_directory(local_img_dir, filename)
-    mapped = STUDIO_FALLBACK_MAP.get(filename)
-    if mapped and os.path.isfile(os.path.join(STUDIO_FALLBACK_DIR, mapped)):
-        return send_from_directory(STUDIO_FALLBACK_DIR, mapped)
     return jsonify({"error": "Image not found"}), 404
 
 
@@ -64,7 +50,7 @@ def serve_image(filename: str):
 def api_health():
     return jsonify({
         "status": "ok",
-        "platform": "TechWise",
+        "platform": "TechWisee",
         "total_categories": len(CATEGORIES),
         "total_products": len(PRODUCTS),
         "data_source": DATA_SOURCE,
@@ -99,7 +85,7 @@ def api_products():
     category_id = request.args.get("category")
     brand = request.args.get("brand")
     max_price = request.args.get("max_price", type=int)
-    query = (request.args.get("q") or "").strip().lower()
+    query = (request.args.get("q") or "").strip()
 
     items = get_products_by_category(category_id) if category_id else list(PRODUCTS)
     if brand:
@@ -107,27 +93,33 @@ def api_products():
     if max_price is not None:
         items = [p for p in items if p["price"] <= max_price]
     if query:
-        def _matches(p):
-            if (
-                query in p["full_name"].lower()
-                or query in p["description"].lower()
-                or query in p["category"].lower()
-                or query in p["brand"].lower()
-            ):
-                return True
-            if any(query in str(v).lower() for v in p["specs"].values()):
-                return True
-            if any(query in h.lower() for h in p.get("highlights", [])):
-                return True
-            return False
-
-        items = [p for p in items if _matches(p)]
+        items = rank_products_by_query(items, query)
     return jsonify({
         "products": items,
         "total": len(items),
         "is_demo_data": True,
         "data_source": DATA_SOURCE,
     })
+
+
+@app.route("/api/search")
+def api_search():
+    query = request.args.get("q", "")
+    category_id = request.args.get("category")
+    max_price = request.args.get("max_price", type=int)
+    return jsonify(search_catalog(query=query, category_id=category_id, max_price=max_price))
+
+
+@app.route("/api/discoveries")
+def api_discoveries():
+    return jsonify(get_todays_discoveries())
+
+
+@app.route("/api/price-radar")
+def api_price_radar_list():
+    category_id = request.args.get("category")
+    query = request.args.get("q")
+    return jsonify(list_price_radar_highlights(category_id=category_id, query=query))
 
 
 @app.route("/api/products/<product_id>")
@@ -138,6 +130,7 @@ def api_product_detail(product_id: str):
     return jsonify({
         "product": product,
         "best_time_to_buy": predict_best_time_to_buy(product),
+        "price_radar": get_price_radar_for_product(product),
     })
 
 
@@ -149,6 +142,18 @@ def api_best_time_to_buy(product_id: str):
     return jsonify({
         "product_id": product_id,
         "best_time_to_buy": predict_best_time_to_buy(product),
+    })
+
+
+@app.route("/api/products/<product_id>/price-radar")
+def api_product_price_radar(product_id: str):
+    product = get_product_by_id(product_id)
+    if not product:
+        return jsonify({"error": "Product not found"}), 404
+    return jsonify({
+        "product_id": product_id,
+        "product": product,
+        "price_radar": get_price_radar_for_product(product),
     })
 
 

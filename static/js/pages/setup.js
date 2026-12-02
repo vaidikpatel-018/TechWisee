@@ -45,7 +45,7 @@ export function renderSetupPreview() {
           <span class="eyebrow"><span class="dot"></span> Roadmap Preview · Coming Soon</span>
           <h1 class="section-title" style="margin-top:8px;">Build My Setup</h1>
           <p style="color:var(--ink-secondary); max-width:600px; margin:8px 0 0;">
-            Soon, TechWise will co-optimize an entire compatible desk or creator kit—laptop, monitor, keyboard, mouse, and headphones—under one shared budget with port &amp; power-delivery verification.
+            Soon, TechWisee will co-optimize an entire compatible desk or creator kit—laptop, monitor, keyboard, mouse, and headphones—under one shared budget with port &amp; power-delivery verification.
           </p>
         </div>
         <span class="tag tag-strict">Coming Soon · Architecture Ready</span>

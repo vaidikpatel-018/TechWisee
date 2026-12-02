@@ -1,5 +1,5 @@
 """
-TechWise Side-by-Side Comparison Engine.
+TechWisee Side-by-Side Comparison Engine.
 Compares two products in the same category across category-specific dimensions,
 highlights meaningful differences without blindly declaring one universally better,
 and generates a personalized verdict based on the user's preferences.

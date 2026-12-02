@@ -3,13 +3,23 @@
  * theme, and side-by-side comparison selections.
  */
 
-const STORAGE_KEY = 'techwise_state_v2';
+const STORAGE_KEY = 'techwisee_state_v3';
+const LEGACY_STORAGE_KEY = 'techwise_state_v2';
 
 const defaultState = {
   theme: 'light',
   route: 'home',
   categories: [],
   featuredProducts: [],
+  discoveries: null,
+  discoveryTab: 'all',
+  priceRadarData: null,
+  radarCategory: 'all',
+  radarQuery: '',
+  heroSearchQuery: '',
+  searchPageQuery: '',
+  searchPageCategory: 'all',
+  searchPageData: null,
   activeCategory: null,
   categoryDetail: null,
   questionIndex: 0,
@@ -24,11 +34,14 @@ const defaultState = {
   compareCategory: 'laptops',
   comparisonData: null,
   mobileMenuOpen: false,
+  userAccount: { signedIn: false, name: '', email: '' },
+  favorites: [],
+  priceAlerts: [],
 };
 
 function loadSaved() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return {};
     return JSON.parse(raw);
   } catch {
@@ -46,6 +59,11 @@ export const store = {
   mandatoryFlags: saved.mandatoryFlags || { budget: true },
   compareIds: Array.isArray(saved.compareIds) ? saved.compareIds : [],
   compareCategory: saved.compareCategory || 'laptops',
+  userAccount: saved.userAccount && typeof saved.userAccount === 'object'
+    ? { signedIn: Boolean(saved.userAccount.signedIn), name: saved.userAccount.name || '', email: saved.userAccount.email || '' }
+    : { signedIn: false, name: '', email: '' },
+  favorites: Array.isArray(saved.favorites) ? saved.favorites : [],
+  priceAlerts: Array.isArray(saved.priceAlerts) ? saved.priceAlerts : [],
 };
 
 export function persistState() {
@@ -59,6 +77,9 @@ export function persistState() {
         mandatoryFlags: store.mandatoryFlags,
         compareIds: store.compareIds,
         compareCategory: store.compareCategory,
+        userAccount: store.userAccount,
+        favorites: store.favorites,
+        priceAlerts: store.priceAlerts,
       })
     );
   } catch {

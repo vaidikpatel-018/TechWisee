@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none">
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="800" y2="600" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EEECE6"/>
+      <stop offset="1" stop-color="#E2DFD7"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#pbg)"/>
+  <rect x="210" y="140" width="380" height="260" rx="22" fill="#FFFFFF" stroke="#CFCBC0" stroke-width="2"/>
+  <rect x="242" y="172" width="316" height="174" rx="12" fill="#F5F4EF" stroke="#DCD9D0" stroke-width="1.5"/>
+  <rect x="330" y="218" width="140" height="82" rx="12" fill="#121316"/>
+  <circle cx="400" cy="259" r="18" fill="none" stroke="#E84A27" stroke-width="3"/>
+  <circle cx="400" cy="259" r="6" fill="#E84A27"/>
+  <line x1="276" y1="370" x2="462" y2="370" stroke="#C2BEB2" stroke-width="6" stroke-linecap="round"/>
+  <text x="400" y="458" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="600" fill="#4C5059">TechWisee Reference Placeholder</text>
+  <text x="400" y="488" text-anchor="middle" font-family="monospace" font-size="14" fill="#767B86">Illustrative hardware visual unavailable</text>
+</svg>

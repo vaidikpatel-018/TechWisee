@@ -1,5 +1,5 @@
 """
-Category Registry for TechWise.
+Category Registry for TechWisee.
 Defines metadata, adaptive questionnaires, comparison schemas, and configurable
 scoring weights for all 12 electronics categories. New categories can be added
 by registering a new entry in CATEGORIES without changing UI or engine code.
@@ -170,7 +170,7 @@ CATEGORIES: Dict[str, Dict[str, Any]] = {
                     {"id": "light", "label": "Light / Everyday Graphics", "description": "Streaming, UI work, 2D design, and light indie games.", "icon": "sun", "feedback": "Integrated graphics will keep the laptop cooler, quieter, and longer-lasting."},
                     {"id": "moderate", "label": "Moderate GPU Acceleration", "description": "1080p/4K editing, casual 3D, or esports titles.", "icon": "layers", "feedback": "Entry-to-mid dedicated GPUs or high-end unified memory chips fit best here."},
                     {"id": "heavy", "label": "Heavy 3D / AAA Gaming / AI", "description": "Ray tracing, Unreal Engine, local ML, or heavy rendering.", "icon": "flame", "feedback": "We'll prioritize laptops with dedicated RTX-class graphics and robust cooling."},
-                    {"id": "not_sure", "label": "Not sure — advise me", "description": "Let TechWise infer graphics needs from my main purpose.", "icon": "help-circle", "feedback": "No problem — we'll automatically match graphics power to your primary usage."},
+                    {"id": "not_sure", "label": "Not sure — advise me", "description": "Let TechWisee infer graphics needs from my main purpose.", "icon": "help-circle", "feedback": "No problem — we'll automatically match graphics power to your primary usage."},
                 ],
             },
             {

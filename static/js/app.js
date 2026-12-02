@@ -8,12 +8,14 @@ import {
   sanitizeAnswersForCategory,
   store,
 } from './state.js';
-import { renderLanding } from './pages/landing.js';
+import { renderDiscoveryCards, renderLanding } from './pages/landing.js';
 import { renderCategories, setCategoryGroup } from './pages/categories.js';
 import { getVisibleQuestions, renderQuestionnaire } from './pages/questionnaire.js';
 import { renderProfile } from './pages/profile.js';
 import { renderResults, renderResultsCards } from './pages/results.js';
 import { renderCompare } from './pages/compare.js';
+import { renderPriceRadarPage, renderPriceRadarTable } from './pages/price_radar.js';
+import { renderSearchPage } from './pages/search.js';
 import { renderSetupPreview, setSetupBudget, updateSetupSplitDOM } from './pages/setup.js';
 
 const headerEl = document.getElementById('site-header');
@@ -31,10 +33,12 @@ let searchState = {
   query: '',
   category: 'all',
   results: [],
+  didYouMean: null,
   activeIdx: 0,
   loading: false,
 };
 let searchDebounceTimer = null;
+let searchPageDebounceTimer = null;
 let suppressingHashEvent = false;
 
 function brandMarkSvg() {
@@ -55,6 +59,8 @@ function syncUrlHash() {
   let targetHash = `#${store.route}`;
   if (store.route === 'consult' && store.activeCategory) {
     targetHash = `#consult/${store.activeCategory}`;
+  } else if (store.route === 'search' && store.searchPageQuery) {
+    targetHash = `#search/${encodeURIComponent(store.searchPageQuery)}`;
   }
   if (window.location.hash !== targetHash) {
     suppressingHashEvent = true;
@@ -67,43 +73,55 @@ function syncUrlHash() {
 
 function renderHeader() {
   const count = store.compareIds.length;
+  const isMatchActive = ['consult', 'profile', 'results'].includes(store.route);
+  const isExploreActive = ['categories', 'search'].includes(store.route);
+  const accountLabel = store.userAccount?.signedIn
+    ? store.userAccount.name || 'Profile'
+    : 'Sign in';
+
   headerEl.innerHTML = `
     <div class="container nav-inner">
-      <button class="brand-link" style="background:none; border:none; padding:0;" data-action="go-home">
+      <button type="button" class="brand-link" style="background:none; border:none; padding:0;" data-action="go-home">
         ${brandMarkSvg()}
-        <span>TechWise</span>
+        <span>TechWisee</span>
       </button>
 
       <nav class="nav-links" aria-label="Primary navigation">
-        <button class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Discover</button>
-        <button class="nav-item ${store.route === 'categories' ? 'active' : ''}" data-action="go-categories">Categories</button>
-        ${
-          store.results
-            ? `<button class="nav-item ${store.route === 'results' ? 'active' : ''}" data-action="go-results">Results</button>`
-            : ''
-        }
-        <button class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">
+        <button type="button" class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Home</button>
+        <button type="button" class="nav-item ${isExploreActive ? 'active' : ''}" data-action="go-categories">Explore</button>
+        <button type="button" class="nav-item ${isMatchActive ? 'active' : ''}" data-action="go-match">
+          Find My Match
+        </button>
+        <button type="button" class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">
           Compare ${count > 0 ? `<span class="nav-count">${count}</span>` : ''}
         </button>
-        <button class="nav-item ${store.route === 'setup' ? 'active' : ''}" data-action="go-setup">Build My Setup</button>
+        <button type="button" class="nav-item ${store.route === 'price-radar' ? 'active' : ''}" data-action="go-price-radar">
+          Price Radar
+        </button>
       </nav>
 
       <div class="nav-actions">
-        <button class="search-trigger" data-action="open-search" title="Search products (Ctrl+K)">
+        <button type="button" class="search-trigger" data-action="open-search" title="Quick search (Ctrl+K)">
           ${icon('search', 15)}
           <span>Search products...</span>
           <span class="search-kbd">Ctrl K</span>
         </button>
-        <button class="icon-btn mobile-search-btn" data-action="open-search" aria-label="Search products">
+        <button type="button" class="icon-btn mobile-search-btn" data-action="open-search" aria-label="Search products">
           ${icon('search', 17)}
         </button>
-        <button class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">
+        <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">
           ${icon(store.theme === 'dark' ? 'sun' : 'moon', 17)}
         </button>
-        <button class="btn btn-primary btn-sm" data-action="go-categories">
-          Find my product
+        <button
+          type="button"
+          class="btn ${store.userAccount?.signedIn ? 'btn-secondary' : 'btn-ghost'} btn-sm nav-account-btn"
+          data-action="open-account-modal"
+          title="Optional local profile, favorites & price alerts"
+        >
+          ${icon('user', 15)}
+          <span>${escapeHtml(accountLabel)}</span>
         </button>
-        <button class="icon-btn mobile-menu-btn" data-action="toggle-mobile-menu" aria-label="Menu">
+        <button type="button" class="icon-btn mobile-menu-btn" data-action="toggle-mobile-menu" aria-label="Menu">
           ${icon(store.mobileMenuOpen ? 'x' : 'menu', 18)}
         </button>
       </div>
@@ -112,12 +130,15 @@ function renderHeader() {
       store.mobileMenuOpen
         ? `
       <div class="mobile-drawer">
-        <button class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Discover</button>
-        <button class="nav-item ${store.route === 'categories' ? 'active' : ''}" data-action="go-categories">Categories</button>
-        ${store.results ? `<button class="nav-item ${store.route === 'results' ? 'active' : ''}" data-action="go-results">My Results</button>` : ''}
-        <button class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">Compare (${count})</button>
-        <button class="nav-item ${store.route === 'setup' ? 'active' : ''}" data-action="go-setup">Build My Setup (Soon)</button>
-        <button class="btn btn-accent btn-sm" style="margin-top:6px;" data-action="go-categories">Find my perfect product</button>
+        <button type="button" class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Home</button>
+        <button type="button" class="nav-item ${isExploreActive ? 'active' : ''}" data-action="go-categories">Explore</button>
+        <button type="button" class="nav-item ${isMatchActive ? 'active' : ''}" data-action="go-match">Find My Match</button>
+        ${store.results ? `<button type="button" class="nav-item ${store.route === 'results' ? 'active' : ''}" data-action="go-results">My Results</button>` : ''}
+        <button type="button" class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">Compare (${count})</button>
+        <button type="button" class="nav-item ${store.route === 'price-radar' ? 'active' : ''}" data-action="go-price-radar">Price Radar</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="margin-top:6px;" data-action="open-account-modal">
+          ${icon('user', 15)} ${escapeHtml(store.userAccount?.signedIn ? `Signed in: ${accountLabel}` : 'Optional Sign In / Saved')}
+        </button>
       </div>
     `
         : ''
@@ -131,13 +152,13 @@ function renderFooter() {
       <div>
         <div class="brand-link" style="margin-bottom:10px;">
           ${brandMarkSvg()}
-          <span>TechWise</span>
+          <span>TechWisee</span>
         </div>
         <p style="font-size:13.5px; color:var(--ink-secondary); max-width:340px; margin:0 0 10px;">
-          An intelligent electronics advisory platform helping buyers translate real-world workflows into confident hardware choices.
+          An electronics discovery and decision-support platform helping buyers explore hardware, compare prices, and match products to real-world needs.
         </p>
         <p class="mono" style="font-size:11px; color:var(--ink-muted); margin:0;">
-          Not an e-commerce store · Verified India reference pricing (₹ INR).
+          Not an e-commerce store · Illustrative India reference pricing (₹ INR).
         </p>
       </div>
 
@@ -154,8 +175,10 @@ function renderFooter() {
       <div>
         <div class="eyebrow" style="margin-bottom:12px;">Platform Tools</div>
         <div style="display:flex; flex-direction:column; gap:8px; font-size:14px;">
-          <a href="#categories" data-action="go-categories">All 12 Categories</a>
+          <a href="#categories" data-action="go-categories">Explore All 12 Categories</a>
+          <a href="#price-radar" data-action="go-price-radar">Price Radar (Demo)</a>
           <a href="#compare" data-action="go-compare">Side-by-Side Comparison</a>
+          <a href="#search" data-action="go-search-page">Product Discovery Search</a>
           <a href="#setup" data-action="go-setup">Build My Setup (Roadmap)</a>
         </div>
       </div>
@@ -204,6 +227,10 @@ function renderMain(updateHash = true) {
     mainEl.innerHTML = renderLanding();
   } else if (store.route === 'categories') {
     mainEl.innerHTML = renderCategories();
+  } else if (store.route === 'search') {
+    mainEl.innerHTML = renderSearchPage();
+  } else if (store.route === 'price-radar') {
+    mainEl.innerHTML = renderPriceRadarPage();
   } else if (store.route === 'consult') {
     mainEl.innerHTML = renderQuestionnaire();
   } else if (store.route === 'profile') {
@@ -217,6 +244,40 @@ function renderMain(updateHash = true) {
   }
 }
 
+async function openSearchPage(query = '', category = 'all', scrollTop = true) {
+  store.mobileMenuOpen = false;
+  store.searchPageQuery = query;
+  store.searchPageCategory = category || 'all';
+  const res = await api.searchCatalog({
+    q: query,
+    category: store.searchPageCategory === 'all' ? '' : store.searchPageCategory,
+  });
+  store.searchPageData = res;
+  [...(res.exact_matches || []), ...(res.similar_in_category || []), ...(res.cross_brand_alternatives || [])].forEach(
+    (p) => {
+      cachedProductsById[p.id] = p;
+    }
+  );
+  store.route = 'search';
+  renderMain();
+  if (scrollTop) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+async function openPriceRadarPage() {
+  store.mobileMenuOpen = false;
+  if (!store.priceRadarData) {
+    store.priceRadarData = await api.getPriceRadar();
+  }
+  (store.priceRadarData.items || []).forEach(({ product }) => {
+    cachedProductsById[product.id] = product;
+  });
+  store.route = 'price-radar';
+  renderMain();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 async function startCategoryConsult(categoryId) {
   store.mobileMenuOpen = false;
   if (store.activeCategory !== categoryId) {
@@ -228,6 +289,19 @@ async function startCategoryConsult(categoryId) {
   sanitizeAnswersForCategory(store.categoryDetail);
   store.route = 'consult';
   persistState();
+  renderMain();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function openFindMyMatch() {
+  store.mobileMenuOpen = false;
+  if (store.activeCategory && store.categoryDetail && store.route !== 'categories') {
+    store.route = 'consult';
+    renderMain();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  store.route = 'categories';
   renderMain();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -284,7 +358,6 @@ async function openComparePage() {
     cachedProductsById[p.id] = p;
   });
 
-  // Preserve valid user selections without discarding a single picked item
   const validIds = store.compareIds.filter((id) => compareCategoryProducts.some((p) => p.id === id));
   if (validIds.length === 1 && compareCategoryProducts.length >= 2) {
     const firstOther = compareCategoryProducts.find((p) => p.id !== validIds[0]);
@@ -315,13 +388,17 @@ async function openComparePage() {
 async function openProductModal(productId) {
   let p = cachedProductsById[productId];
   let timing = p?.best_time_to_buy || null;
-  if (!p || !timing) {
+  let radar = p?.price_radar || null;
+  if (!p || !timing || !radar) {
     const res = await api.getProduct(productId);
     p = res.product;
     timing = res.best_time_to_buy;
-    cachedProductsById[productId] = { ...p, best_time_to_buy: timing };
+    radar = res.price_radar;
+    cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
   }
 
+  const isFav = store.favorites.includes(p.id);
+  const isAlertOn = store.priceAlerts.includes(p.id);
   const actionClass =
     timing.suggested_action === 'BUY NOW'
       ? 'action-buy'
@@ -330,7 +407,7 @@ async function openProductModal(productId) {
         : 'action-monitor';
 
   const timingHtml = `
-    <div class="timing-card">
+    <div class="timing-card best-time-card">
       <div class="timing-header">
         <div>
           <span class="eyebrow"><span class="dot"></span> Best Time to Buy</span>
@@ -367,6 +444,8 @@ async function openProductModal(productId) {
     </div>
   `;
 
+  const radarHtml = renderPriceRadarTable(radar, p.full_name);
+
   const specRows = Object.entries(p.specs)
     .filter(([, v]) => typeof v !== 'boolean')
     .map(
@@ -387,11 +466,20 @@ async function openProductModal(productId) {
           <span class="eyebrow">${escapeHtml(p.brand)} · ${escapeHtml(p.category)} · Demo Catalog</span>
           <h2 style="font-family:var(--font-display); font-size:24px; margin:6px 0 0;">${escapeHtml(p.full_name)}</h2>
         </div>
-        <button class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
       </div>
 
       <div class="modal-hero-grid">
-        <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" style="width:100%; border-radius:12px; aspect-ratio:4/3; object-fit:cover; background:var(--bg-subtle);" />
+        <div>
+          <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" style="width:100%; border-radius:12px; aspect-ratio:4/3; object-fit:cover; background:var(--bg-subtle);" />
+          <div class="mono" style="font-size:10.5px; color:var(--ink-muted); margin-top:6px;">
+            ${
+              String(p.image || '').endsWith('.svg')
+                ? 'Category illustration · not a model-specific photo'
+                : 'Illustrative category studio visual · not model-specific'
+            }
+          </div>
+        </div>
         <div style="display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
           <div>
             <div class="price-block">${formatINR(p.price)}</div>
@@ -399,10 +487,16 @@ async function openProductModal(productId) {
             <p style="font-size:14px; color:var(--ink-secondary); margin:12px 0;">${escapeHtml(p.description)}</p>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" data-action="toggle-compare" data-id="${escapeHtml(p.id)}" data-category="${escapeHtml(p.category)}">
+            <button type="button" class="btn btn-primary btn-sm" data-action="toggle-compare" data-id="${escapeHtml(p.id)}" data-category="${escapeHtml(p.category)}">
               ${icon('git-compare', 15)} ${store.compareIds.includes(p.id) ? 'In Compare List' : 'Add to Compare'}
             </button>
-            <button class="btn btn-secondary btn-sm" data-action="demo-purchase-link" data-url="${escapeHtml(p.purchase_url)}" data-name="${escapeHtml(p.full_name)}">
+            <button type="button" class="btn ${isFav ? 'btn-accent' : 'btn-secondary'} btn-sm" data-action="toggle-favorite" data-id="${escapeHtml(p.id)}">
+              ${icon('heart', 14)} ${isFav ? 'Saved' : 'Save'}
+            </button>
+            <button type="button" class="btn ${isAlertOn ? 'btn-accent' : 'btn-secondary'} btn-sm" data-action="toggle-price-alert" data-id="${escapeHtml(p.id)}">
+              ${icon('bell', 14)} ${isAlertOn ? 'Alert Active' : 'Price Alert'}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="demo-purchase-link" data-url="${escapeHtml(p.purchase_url)}" data-name="${escapeHtml(p.full_name)}">
               Retail Placeholder ${icon('external-link', 14)}
             </button>
           </div>
@@ -424,11 +518,104 @@ async function openProductModal(productId) {
         </div>
       </div>
 
+      ${radarHtml}
+
       ${timingHtml}
 
       <div>
         <div class="eyebrow" style="margin-bottom:8px;">Full Demonstration Specifications</div>
         ${specRows}
+      </div>
+    </div>
+  `;
+}
+
+function openAccountModal() {
+  const signedIn = Boolean(store.userAccount?.signedIn);
+  const favItems = store.favorites.map((id) => cachedProductsById[id]).filter(Boolean);
+  const alertItems = store.priceAlerts.map((id) => cachedProductsById[id]).filter(Boolean);
+
+  modalEl.classList.remove('hidden');
+  modalEl.innerHTML = `
+    <div class="modal-card" style="max-width:560px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px;">
+        <div>
+          <span class="eyebrow"><span class="dot"></span> Optional Account &amp; Saved Items</span>
+          <h2 style="font-family:var(--font-display); font-size:22px; margin:6px 0 0;">
+            ${signedIn ? `Welcome, ${escapeHtml(store.userAccount.name || 'TechWisee Member')}` : 'Guest Mode Active'}
+          </h2>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
+      </div>
+
+      <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 16px;">
+        Sign-in is completely optional—you can search, browse, compare, run Find My Match, and use Price Radar as a guest. Saving a lightweight profile stores your favorites, preferences, and price alert watchlist locally in this browser.
+      </p>
+
+      ${
+        signedIn
+          ? `
+        <div class="profile-card" style="margin-bottom:16px; background:var(--bg);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div>
+              <strong>${escapeHtml(store.userAccount.name)}</strong>
+              ${store.userAccount.email ? `<div class="mono" style="font-size:12px; color:var(--ink-muted);">${escapeHtml(store.userAccount.email)}</div>` : ''}
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="account-sign-out">Sign Out</button>
+          </div>
+        </div>
+      `
+          : `
+        <form class="profile-card" style="margin-bottom:16px; background:var(--bg);" data-action="account-sign-in-submit">
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div>
+              <label class="eyebrow" style="display:block; margin-bottom:5px;" for="acc-name-input">Display Name</label>
+              <input id="acc-name-input" type="text" class="text-input" style="width:100%;" placeholder="e.g. Vaidik" required />
+            </div>
+            <div>
+              <label class="eyebrow" style="display:block; margin-bottom:5px;" for="acc-email-input">Email (Optional, stored locally only)</label>
+              <input id="acc-email-input" type="email" class="text-input" style="width:100%;" placeholder="you@example.com" />
+            </div>
+            <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:4px;">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="close-modal">Continue as Guest</button>
+              <button type="submit" class="btn btn-primary btn-sm">Save Local Profile</button>
+            </div>
+          </div>
+        </form>
+      `
+      }
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="profile-card" style="padding:14px;">
+          <div class="eyebrow" style="margin-bottom:8px;">${icon('heart', 13)} Favorites (${store.favorites.length})</div>
+          ${
+            favItems.length
+              ? `<div style="display:flex; flex-direction:column; gap:6px;">
+                  ${favItems
+                    .slice(0, 4)
+                    .map(
+                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:4px 6px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
+                    )
+                    .join('')}
+                </div>`
+              : `<div style="font-size:12.5px; color:var(--ink-muted);">Use Save on any product modal.</div>`
+          }
+        </div>
+        <div class="profile-card" style="padding:14px;">
+          <div class="eyebrow" style="margin-bottom:8px;">${icon('bell', 13)} Price Alerts (${store.priceAlerts.length})</div>
+          ${
+            alertItems.length
+              ? `<div style="display:flex; flex-direction:column; gap:6px;">
+                  ${alertItems
+                    .slice(0, 4)
+                    .map(
+                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:4px 6px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
+                    )
+                    .join('')}
+                </div>`
+              : `<div style="font-size:12.5px; color:var(--ink-muted);">Toggle Price Alert on any item.</div>`
+          }
+        </div>
       </div>
     </div>
   `;
@@ -447,7 +634,7 @@ function renderSearchShell() {
           data-action="global-search-input"
           autocomplete="off"
         />
-        <button class="icon-btn" style="width:32px; height:32px;" data-action="close-search" aria-label="Close search">
+        <button type="button" class="icon-btn" style="width:32px; height:32px;" data-action="close-search" aria-label="Close search">
           ${icon('x', 16)}
         </button>
       </div>
@@ -490,7 +677,8 @@ function updateSearchBody() {
     listEl.innerHTML = `
       <div style="padding:32px 20px; text-align:center;">
         <div style="font-weight:600; margin-bottom:4px;">No matching electronics found</div>
-        <div style="font-size:13px; color:var(--ink-muted);">Try searching by brand, model, or spec (e.g. "OLED", "32GB", "XLR", "Sony").</div>
+        <div style="font-size:13px; color:var(--ink-muted); margin-bottom:14px;">Try searching by brand, model, or spec (e.g. "OLED", "32GB", "XM5", "RTX 4070").</div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="search-open-full">Open Full Discovery Search</button>
       </div>
     `;
   } else {
@@ -529,7 +717,12 @@ function updateSearchBody() {
   }
 
   footEl.innerHTML = `
-    <span>${items.length} ${items.length === 1 ? 'result' : 'results'}${searchState.query ? ` for "${escapeHtml(searchState.query)}"` : ' · Popular catalog items'}</span>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <span>${items.length} ${items.length === 1 ? 'result' : 'results'}${searchState.query ? ` for "${escapeHtml(searchState.query)}"` : ' · Popular catalog items'}</span>
+      <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px; font-size:11.5px;" data-action="search-open-full">
+        See similar &amp; alternatives &rarr;
+      </button>
+    </div>
     <span class="mono">↑↓ Navigate · Enter Open · Esc Close</span>
   `;
 }
@@ -540,6 +733,7 @@ async function runGlobalSearch() {
 
   if (!q && !cat) {
     searchState.results = allCatalogProducts.slice(0, 12);
+    searchState.didYouMean = null;
     searchState.activeIdx = 0;
     searchState.loading = false;
     updateSearchBody();
@@ -549,10 +743,10 @@ async function runGlobalSearch() {
   searchState.loading = true;
   updateSearchBody();
   try {
-    const res = await api.getProducts({ q, category: cat });
-    // Avoid race if query changed while request was in flight
+    const res = await api.searchCatalog({ q, category: cat });
     if (searchState.query.trim() !== q) return;
-    searchState.results = res.products || [];
+    searchState.results = res.exact_matches || [];
+    searchState.didYouMean = res.did_you_mean || null;
     searchState.results.forEach((p) => {
       cachedProductsById[p.id] = p;
     });
@@ -590,16 +784,16 @@ function openDemoPurchaseNotice(name, url) {
     <div class="modal-card" style="max-width:520px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <span class="eyebrow">Advisory Disclosure</span>
-        <button class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
       </div>
       <h3 style="font-family:var(--font-display); margin:0 0 10px;">Sample Retail Link Placeholder</h3>
       <p style="font-size:14.5px; color:var(--ink-secondary); margin:0 0 14px;">
-        TechWise is an independent advisory platform—it does not sell products directly. In a live deployment, this link routes to verified retail listings for <strong>${escapeHtml(name)}</strong>.
+        TechWisee is an independent discovery and advisory platform—it does not sell products directly or scrape live retail stores. In a live deployment, this link routes to verified retail listings for <strong>${escapeHtml(name)}</strong>.
       </p>
       <div class="mono" style="padding:10px 12px; background:var(--bg); border:1px solid var(--border); border-radius:8px; font-size:12px; word-break:break-all; margin-bottom:16px;">
         ${escapeHtml(url)}
       </div>
-      <button class="btn btn-primary" data-action="close-modal">Got it</button>
+      <button type="button" class="btn btn-primary" data-action="close-modal">Got it</button>
     </div>
   `;
 }
@@ -610,7 +804,7 @@ function handleError(err) {
       <div class="fallback-panel">
         <h2 style="margin:0 0 8px;">Something went wrong</h2>
         <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(err.message || 'Unable to complete request.')}</p>
-        <button class="btn btn-primary" data-action="go-home">Return Home</button>
+        <button type="button" class="btn btn-primary" data-action="go-home">Return Home</button>
       </div>
     </div>
   `;
@@ -625,6 +819,11 @@ async function applyHashRoute() {
   } else if (raw === 'categories') {
     store.route = 'categories';
     renderMain(false);
+  } else if (raw === 'price-radar') {
+    await openPriceRadarPage();
+  } else if (raw === 'search' || raw.startsWith('search/')) {
+    const q = raw.startsWith('search/') ? decodeURIComponent(raw.slice(7)) : '';
+    await openSearchPage(q, store.searchPageCategory || 'all', false);
   } else if (raw.startsWith('consult/')) {
     const cat = raw.split('/')[1];
     if (cat && store.categories.some((c) => c.id === cat)) {
@@ -646,6 +845,33 @@ async function applyHashRoute() {
 
 window.addEventListener('hashchange', () => {
   applyHashRoute().catch(handleError);
+});
+
+// Form submissions (Hero search, Search page, Optional local profile sign-in)
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('[data-action]');
+  if (!form) return;
+  const action = form.dataset.action;
+
+  if (action === 'hero-search-submit') {
+    e.preventDefault();
+    const val = document.getElementById('hero-search-input')?.value ?? store.heroSearchQuery;
+    store.heroSearchQuery = val;
+    await openSearchPage(val.trim(), 'all');
+  } else if (action === 'search-page-submit') {
+    e.preventDefault();
+    const val = document.getElementById('search-page-input')?.value ?? store.searchPageQuery;
+    await openSearchPage(val.trim(), store.searchPageCategory || 'all');
+  } else if (action === 'account-sign-in-submit') {
+    e.preventDefault();
+    const name = (document.getElementById('acc-name-input')?.value || '').trim();
+    const email = (document.getElementById('acc-email-input')?.value || '').trim();
+    if (!name) return;
+    store.userAccount = { signedIn: true, name, email };
+    persistState();
+    renderHeader();
+    openAccountModal();
+  }
 });
 
 // Central event delegation
@@ -671,6 +897,19 @@ document.addEventListener('click', async (e) => {
       openSearchMenu();
     } else if (action === 'close-search') {
       closeSearchMenu();
+    } else if (action === 'search-open-full') {
+      const q = searchState.query;
+      const cat = searchState.category;
+      closeSearchMenu();
+      await openSearchPage(q, cat);
+    } else if (action === 'search-suggestion') {
+      const query = target.dataset.query || '';
+      store.heroSearchQuery = query;
+      await openSearchPage(query, 'all');
+    } else if (action === 'search-page-cat') {
+      await openSearchPage(store.searchPageQuery, target.dataset.category || 'all', false);
+    } else if (action === 'go-search-page') {
+      await openSearchPage(store.searchPageQuery || '', 'all');
     } else if (action === 'search-cat-filter') {
       searchState.category = target.dataset.category;
       await runGlobalSearch();
@@ -679,6 +918,19 @@ document.addEventListener('click', async (e) => {
       const id = target.dataset.id;
       closeSearchMenu();
       await openProductModal(id);
+    } else if (action === 'set-discovery-tab') {
+      store.discoveryTab = target.dataset.tab || 'all';
+      const wrap = document.getElementById('discoveries-grid-wrap');
+      document.querySelectorAll('[data-action="set-discovery-tab"]').forEach((btn) => {
+        const active = btn.dataset.tab === store.discoveryTab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+      if (wrap) {
+        wrap.innerHTML = renderDiscoveryCards();
+      } else {
+        renderMain(false);
+      }
     } else if (action === 'go-home') {
       store.route = 'home';
       store.mobileMenuOpen = false;
@@ -689,8 +941,21 @@ document.addEventListener('click', async (e) => {
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (action === 'go-match') {
+      await openFindMyMatch();
+    } else if (action === 'go-price-radar') {
+      await openPriceRadarPage();
+    } else if (action === 'radar-cat-filter') {
+      store.radarCategory = target.dataset.category || 'all';
+      renderMain(false);
+    } else if (action === 'radar-reset-filters') {
+      store.radarCategory = 'all';
+      store.radarQuery = '';
+      renderMain(false);
+    } else if (action === 'scroll-discoveries') {
+      document.getElementById('todays-discoveries')?.scrollIntoView({ behavior: 'smooth' });
     } else if (action === 'scroll-popular') {
-      document.getElementById('popular-categories')?.scrollIntoView({ behavior: 'smooth' });
+      document.getElementById('explore-categories')?.scrollIntoView({ behavior: 'smooth' });
     } else if (action === 'go-results') {
       store.route = 'results';
       store.mobileMenuOpen = false;
@@ -712,6 +977,39 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'toggle-mobile-menu') {
       store.mobileMenuOpen = !store.mobileMenuOpen;
       renderHeader();
+    } else if (action === 'open-account-modal') {
+      store.mobileMenuOpen = false;
+      openAccountModal();
+    } else if (action === 'account-sign-out') {
+      store.userAccount = { signedIn: false, name: '', email: '' };
+      persistState();
+      renderHeader();
+      openAccountModal();
+    } else if (action === 'toggle-favorite') {
+      const id = target.dataset.id;
+      if (store.favorites.includes(id)) {
+        store.favorites = store.favorites.filter((x) => x !== id);
+      } else {
+        store.favorites = [...store.favorites, id];
+      }
+      persistState();
+      if (!modalEl.classList.contains('hidden')) {
+        await openProductModal(id);
+      }
+    } else if (action === 'toggle-price-alert') {
+      const id = target.dataset.id;
+      if (store.priceAlerts.includes(id)) {
+        store.priceAlerts = store.priceAlerts.filter((x) => x !== id);
+      } else {
+        store.priceAlerts = [...store.priceAlerts, id];
+      }
+      persistState();
+      if (store.route === 'price-radar') {
+        renderMain(false);
+      }
+      if (!modalEl.classList.contains('hidden')) {
+        await openProductModal(id);
+      }
     } else if (action === 'filter-cat-group') {
       setCategoryGroup(target.dataset.group);
       renderMain(false);
@@ -895,7 +1193,6 @@ document.addEventListener('change', async (e) => {
       const prevVal = store.compareIds[slot];
       const nextVal = target.value;
 
-      // Auto-swap if user selects the same product already in the other slot
       if (store.compareIds[otherSlot] === nextVal && prevVal && prevVal !== nextVal) {
         store.compareIds[otherSlot] = prevVal;
       }
@@ -928,6 +1225,29 @@ document.addEventListener('input', (e) => {
     searchDebounceTimer = setTimeout(() => {
       runGlobalSearch();
     }, 110);
+  } else if (action === 'hero-search-input') {
+    store.heroSearchQuery = target.value;
+  } else if (action === 'search-page-input') {
+    store.searchPageQuery = target.value;
+    clearTimeout(searchPageDebounceTimer);
+    searchPageDebounceTimer = setTimeout(async () => {
+      const pos = target.selectionStart;
+      await openSearchPage(store.searchPageQuery, store.searchPageCategory || 'all', false);
+      const inp = document.getElementById('search-page-input');
+      if (inp) {
+        inp.focus();
+        if (typeof pos === 'number') inp.setSelectionRange(pos, pos);
+      }
+    }, 220);
+  } else if (action === 'radar-search-input') {
+    const pos = target.selectionStart;
+    store.radarQuery = target.value;
+    renderMain(false);
+    const inp = document.querySelector('[data-action="radar-search-input"]');
+    if (inp) {
+      inp.focus();
+      if (typeof pos === 'number') inp.setSelectionRange(pos, pos);
+    }
   } else if (action === 'search-results') {
     store.searchQuery = target.value;
     const wrap = document.getElementById('results-cards-container');
@@ -940,7 +1260,7 @@ document.addEventListener('input', (e) => {
   }
 });
 
-// Global shortcuts: Ctrl/Cmd+K or '/' opens search; Esc closes overlays; Arrow/Enter navigate search
+// Global shortcuts & keyboard support for role="button" cards
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
@@ -984,6 +1304,17 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (
+    (e.key === 'Enter' || e.key === ' ') &&
+    e.target.getAttribute &&
+    e.target.getAttribute('role') === 'button' &&
+    e.target.dataset?.action
+  ) {
+    e.preventDefault();
+    e.target.click();
+    return;
+  }
+
   if (e.key === '/' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT' && modalEl.classList.contains('hidden')) {
     e.preventDefault();
     openSearchMenu();
@@ -1011,15 +1342,19 @@ async function init() {
   applyTheme();
   renderFooter();
   try {
-    const [catRes, prodRes] = await Promise.all([
+    const [catRes, prodRes, discRes, radarRes] = await Promise.all([
       api.getCategories(),
       api.getProducts(),
+      api.getDiscoveries(),
+      api.getPriceRadar(),
     ]);
     store.categories = catRes.categories || [];
     allCatalogProducts = prodRes.products || [];
     allCatalogProducts.forEach((p) => {
       cachedProductsById[p.id] = p;
     });
+    store.discoveries = discRes;
+    store.priceRadarData = radarRes;
     const pickIds = ['lap-zenbook-14', 'ph-pixel-9-pro', 'tv-lg-c4-55', 'hp-sony-xm5'];
     store.featuredProducts = pickIds.map((id) => cachedProductsById[id]).filter(Boolean);
 
@@ -1032,5 +1367,18 @@ async function init() {
     handleError(err);
   }
 }
+
+// Graceful local fallback for any missing or broken product/category image
+document.addEventListener(
+  'error',
+  (e) => {
+    const el = e.target;
+    if (el && el.tagName === 'IMG' && !el.dataset.fallbackApplied) {
+      el.dataset.fallbackApplied = '1';
+      el.src = '/static/images/placeholder-product.svg';
+    }
+  },
+  true
+);
 
 init();

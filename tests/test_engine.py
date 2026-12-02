@@ -10,10 +10,13 @@ from backend.data.catalog import get_products_by_category
 from backend.engine.recommender import recommend_products
 from backend.engine.comparator import compare_products
 from backend.engine.price_timing import predict_best_time_to_buy
+from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
+from backend.engine.search import search_catalog
+from backend.engine.discoveries import get_todays_discoveries
 from backend.data.catalog import get_product_by_id
 
 
-class TechWiseEngineTests(unittest.TestCase):
+class TechWiseeEngineTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
@@ -86,19 +89,45 @@ class TechWiseEngineTests(unittest.TestCase):
             "/",
             "/static/css/styles.css",
             "/static/js/app.js",
+            "/static/js/api.js",
+            "/static/js/state.js",
             "/static/js/icons.js",
             "/static/js/pages/landing.js",
+            "/static/js/pages/categories.js",
             "/static/js/pages/questionnaire.js",
+            "/static/js/pages/profile.js",
             "/static/js/pages/results.js",
             "/static/js/pages/compare.js",
+            "/static/js/pages/price_radar.js",
+            "/static/js/pages/search.js",
+            "/static/js/pages/setup.js",
             "/static/images/hero-showcase.jpg",
             "/static/images/cat-laptops.jpg",
+            "/static/images/cat-smartphones.jpg",
+            "/static/images/cat-televisions.jpg",
+            "/static/images/cat-monitors.jpg",
+            "/static/images/cat-cameras.jpg",
+            "/static/images/cat-headphones.jpg",
+            "/static/images/cat-microphones.jpg",
+            "/static/images/cat-keyboards.jpg",
+            "/static/images/cat-mice.jpg",
             "/static/images/cat-speakers.svg",
+            "/static/images/cat-tablets.svg",
+            "/static/images/cat-gaming.svg",
+            "/static/images/placeholder-product.svg",
         ]:
             resp = self.client.get(path)
             status = resp.status_code
             resp.close()
             self.assertEqual(status, 200, f"Failed serving {path}")
+
+        r_home = self.client.get("/")
+        html = r_home.get_data(as_text=True)
+        self.assertIn("TechWisee", html)
+
+        r_health = self.client.get("/api/health")
+        self.assertEqual(r_health.status_code, 200)
+        self.assertEqual(r_health.get_json()["platform"], "TechWisee")
 
     def test_best_time_to_buy_with_and_without_history(self):
         # Product WITH demo history
@@ -158,6 +187,79 @@ class TechWiseEngineTests(unittest.TestCase):
             {"budget": True, "usbc_need": False},
         )
         self.assertGreaterEqual(mon_res["recommendations"][0]["specs"]["usbc_pd_watts"], 65)
+
+    def test_price_radar_exact_variant_and_missing_coverage(self):
+        # Product WITH Price Radar data
+        iphone = get_product_by_id("ph-iphone-16-pro")
+        radar = get_price_radar_for_product(iphone)
+        self.assertTrue(radar["has_radar_data"])
+        self.assertTrue(radar["is_demo_data"])
+        self.assertTrue(radar["exact_variant_matched"])
+        self.assertGreaterEqual(radar["retailer_count"], 3)
+        self.assertIsNotNone(radar["lowest_offer"])
+        self.assertTrue(radar["lowest_offer"]["is_lowest"])
+        self.assertGreater(radar["potential_savings"], 0)
+        for offer in radar["offers"]:
+            self.assertTrue(offer["is_demo"])
+            self.assertIn("example.com/demo-price-radar/", offer["listing_url"])
+
+        # Product WITHOUT Price Radar data -> honest disclosure, no fabricated offers
+        diy_laptop = get_product_by_id("lap-framework-13")
+        radar_none = get_price_radar_for_product(diy_laptop)
+        self.assertFalse(radar_none["has_radar_data"])
+        self.assertEqual(radar_none["offers"], [])
+
+        # API endpoints
+        r_radar_list = self.client.get("/api/price-radar")
+        self.assertEqual(r_radar_list.status_code, 200)
+        self.assertTrue(r_radar_list.get_json()["is_demo_data"])
+        self.assertGreaterEqual(r_radar_list.get_json()["total"], 12)
+
+        r_prod_radar = self.client.get("/api/products/ph-iphone-16-pro/price-radar")
+        self.assertEqual(r_prod_radar.status_code, 200)
+        self.assertTrue(r_prod_radar.get_json()["price_radar"]["has_radar_data"])
+
+        r_detail = self.client.get("/api/products/ph-iphone-16-pro")
+        self.assertEqual(r_detail.status_code, 200)
+        self.assertIn("price_radar", r_detail.get_json())
+
+    def test_enhanced_search_exact_typo_and_alternatives(self):
+        # Exact match first
+        res_exact = search_catalog("iPhone 16 Pro")
+        self.assertGreater(len(res_exact["exact_matches"]), 0)
+        self.assertEqual(res_exact["exact_matches"][0]["id"], "ph-iphone-16-pro")
+        self.assertEqual(res_exact["exact_matches"][0]["match_tier"], "exact")
+        self.assertTrue(all(p["category"] == "smartphones" for p in res_exact["exact_matches"]))
+        self.assertGreater(len(res_exact["similar_in_category"]), 0)
+        self.assertGreater(len(res_exact["cross_brand_alternatives"]), 0)
+        self.assertTrue(
+            all(p["brand"] != "Apple" for p in res_exact["cross_brand_alternatives"])
+        )
+
+        # Compact model number & typo tolerance
+        r_model = self.client.get("/api/search?q=rtx4070")
+        self.assertEqual(r_model.status_code, 200)
+        self.assertGreater(len(r_model.get_json()["exact_matches"]), 0)
+
+        r_typo = self.client.get("/api/search?q=macbok")
+        self.assertEqual(r_typo.status_code, 200)
+        self.assertTrue(
+            any("MacBook" in p["full_name"] for p in r_typo.get_json()["exact_matches"])
+        )
+
+        # Empty query / non-match returns helpful structure
+        r_none = self.client.get("/api/search?q=zzzzqqqq999")
+        self.assertEqual(r_none.status_code, 200)
+        self.assertEqual(r_none.get_json()["exact_matches"], [])
+        self.assertGreater(len(r_none.get_json()["suggested_queries"]), 0)
+
+    def test_todays_discoveries_deterministic_buckets(self):
+        r_disc = self.client.get("/api/discoveries")
+        self.assertEqual(r_disc.status_code, 200)
+        data = r_disc.get_json()
+        self.assertGreaterEqual(len(data["featured_mix"]), 6)
+        for bucket in ("popular", "good_value", "discoveries", "worth_exploring"):
+            self.assertGreater(len(data["buckets"][bucket]), 0)
 
 
 if __name__ == "__main__":

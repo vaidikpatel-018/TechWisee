@@ -1,5 +1,5 @@
 """
-User Tech Profile synthesis for TechWise.
+User Tech Profile synthesis for TechWisee.
 Transforms raw questionnaire answers and mandatory toggles into a structured,
 editable consultant profile separating strict constraints from soft priorities.
 """

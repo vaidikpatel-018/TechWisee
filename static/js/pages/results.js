@@ -150,7 +150,7 @@ export function renderResultsCards(res) {
 
                 <div>
                   <div class="mono" style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:var(--ink-muted); margin-bottom:6px;">
-                    Why TechWise picked this for you
+                    Why TechWisee picked this for you
                   </div>
                   <ul class="reason-list">
                     ${p.reasons.map((r) => `<li><span style="color:var(--emerald); flex-shrink:0; margin-top:2px;">${icon('check', 14)}</span><span>${escapeHtml(r)}</span></li>`).join('')}

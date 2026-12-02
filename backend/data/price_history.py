@@ -1,5 +1,5 @@
 """
-Demonstration Historical Monthly Reference Prices (INR ₹) for TechWise.
+Demonstration Historical Monthly Reference Prices (INR ₹) for TechWisee.
 
 Important transparency notice:
 These 12-month series are illustrative Indian retail price curves aligned with

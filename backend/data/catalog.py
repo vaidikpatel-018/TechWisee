@@ -1,5 +1,5 @@
 """
-TechWise Curated India Reference Catalog (Prices in INR ₹).
+TechWisee Curated India Reference Catalog (Prices in INR ₹).
 
 Important transparency notice:
 Prices reflect verified Indian market / official retail reference prices (INR)
@@ -13,7 +13,7 @@ approximate landed/importer pricing clearly noted in descriptions.
 from typing import Any, Dict, List
 
 LAST_UPDATED = "2026-12-02"
-DATA_SOURCE = "TechWise India Reference Catalog"
+DATA_SOURCE = "TechWisee India Reference Catalog"
 
 
 def _p(

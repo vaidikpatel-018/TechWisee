@@ -1,1 +1,1 @@
-# TechWise recommendation, profiling, and comparison engines
+# TechWisee recommendation, profiling, search, price radar, and comparison engines
