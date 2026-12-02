@@ -139,6 +139,27 @@ a {
   border-bottom: 1px solid var(--border);
 }
 
+.error-banner-bar {
+  background: var(--surface);
+  border-bottom: 1.5px solid var(--amber);
+  padding: 12px 0;
+}
+
+.error-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.error-banner-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13.5px;
+}
+
 .nav-inner {
   display: flex;
   align-items: center;

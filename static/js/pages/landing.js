@@ -59,7 +59,18 @@ function getDiscoveriesList() {
   return (data.buckets && data.buckets[tab]) || [];
 }
 
-function renderDiscoveryCards() {
+export function renderDiscoveryCards() {
+  if (store.featureErrors?.discoveries) {
+    return `
+      <div class="profile-card" style="display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;">
+        <div>
+          <strong>Unable to load Today's Tech Discoveries</strong>
+          <div style="font-size:13.5px; color:var(--ink-secondary); margin-top:4px;">${escapeHtml(store.featureErrors.discoveries)}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="retry-discoveries">Retry Discoveries</button>
+      </div>
+    `;
+  }
   const items = getDiscoveriesList();
   if (!items.length) {
     return `<div class="profile-card" style="text-align:center;">Loading catalog discoveries...</div>`;
@@ -130,6 +141,17 @@ function renderDiscoveryCards() {
 }
 
 function renderRadarPreviewCards() {
+  if (store.featureErrors?.priceRadar) {
+    return `
+      <div class="profile-card" style="grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;">
+        <div>
+          <strong>Price Radar preview unavailable</strong>
+          <div style="font-size:13.5px; color:var(--ink-secondary); margin-top:4px;">${escapeHtml(store.featureErrors.priceRadar)}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="retry-price-radar">Retry Price Radar</button>
+      </div>
+    `;
+  }
   const items = (store.priceRadarData?.items || []).slice(0, 3);
   if (!items.length) return '';
 
@@ -309,9 +331,18 @@ export function renderLanding() {
         </div>
 
         <div class="explore-categories-grid">
-          ${store.categories
-            .map(
-              (cat) => `
+          ${
+            store.featureErrors?.categories && store.categories.length === 0
+              ? `<div class="profile-card" style="grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;">
+                  <div>
+                    <strong>Unable to load electronics categories</strong>
+                    <div style="font-size:13.5px; color:var(--ink-secondary); margin-top:4px;">${escapeHtml(store.featureErrors.categories)}</div>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="retry-categories">Retry Categories</button>
+                </div>`
+              : store.categories
+                  .map(
+                    (cat) => `
               <button type="button" class="cat-editorial-card" data-action="start-category" data-category="${escapeHtml(cat.id)}">
                 <div class="cat-editorial-media">
                   <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
@@ -329,8 +360,9 @@ export function renderLanding() {
                 </div>
               </button>
             `
-            )
-            .join('')}
+                  )
+                  .join('')
+          }
         </div>
       </div>
     </section>
@@ -459,5 +491,3 @@ export function renderLanding() {
     </section>
   `;
 }
-
-export { renderDiscoveryCards };

@@ -81,6 +81,11 @@ export function renderSearchPage() {
   const similar = data?.similar_in_category || [];
   const alternatives = data?.cross_brand_alternatives || [];
   const prompt = data?.personalization_prompt;
+  const searchErr = store.featureErrors?.search || '';
+  const primaryCatName =
+    store.categories.find((c) => c.id === data?.primary_category)?.name ||
+    data?.primary_category ||
+    'Category';
 
   return `
     <section class="page-header" style="padding-bottom:24px;">
@@ -143,8 +148,16 @@ export function renderSearchPage() {
         }
 
         ${
-          exact.length === 0
+          searchErr
             ? `
+            <div class="fallback-panel" style="margin-bottom:24px;">
+              <h2 style="margin:0 0 6px; font-size:19px;">Search temporarily unavailable</h2>
+              <p style="color:var(--ink-secondary); margin:0 0 14px;">${escapeHtml(searchErr)}</p>
+              <button type="button" class="btn btn-primary btn-sm" data-action="retry-search-page">Retry Search</button>
+            </div>
+          `
+            : exact.length === 0
+              ? `
             <div class="profile-card" style="padding:36px; text-align:center; margin-bottom:24px;">
               <h2 style="font-family:var(--font-display); margin:0 0 8px;">No matching electronics found for "${escapeHtml(q)}"</h2>
               <p style="color:var(--ink-secondary); max-width:560px; margin:0 auto 18px;">
@@ -163,7 +176,7 @@ export function renderSearchPage() {
               </div>
             </div>
           `
-            : `
+              : `
             <div style="margin-bottom:40px;">
               <div class="search-section-head">
                 <h2 style="font-family:var(--font-display); font-size:21px; margin:0;">
@@ -179,12 +192,12 @@ export function renderSearchPage() {
         }
 
         ${
-          similar.length > 0
+          !searchErr && similar.length > 0
             ? `
             <div style="margin-bottom:40px;">
               <div class="search-section-head">
                 <h2 style="font-family:var(--font-display); font-size:20px; margin:0;">
-                  Similar Products in ${escapeHtml(data.primary_category || 'Category')}
+                  Similar Products in ${escapeHtml(primaryCatName)}
                 </h2>
                 <span class="mono" style="font-size:12px; color:var(--ink-muted);">Comparable price &amp; quality tier</span>
               </div>

@@ -19,6 +19,7 @@ import { renderSearchPage } from './pages/search.js';
 import { renderSetupPreview, setSetupBudget, updateSetupSplitDOM } from './pages/setup.js';
 
 const headerEl = document.getElementById('site-header');
+const errorBannerEl = document.getElementById('error-banner-root');
 const mainEl = document.getElementById('main-view');
 const dockEl = document.getElementById('compare-dock');
 const modalEl = document.getElementById('modal-root');
@@ -34,12 +35,49 @@ let searchState = {
   category: 'all',
   results: [],
   didYouMean: null,
+  error: '',
   activeIdx: 0,
   loading: false,
 };
 let searchDebounceTimer = null;
 let searchPageDebounceTimer = null;
 let suppressingHashEvent = false;
+let lastRetryFn = null;
+
+function clearErrorBanner() {
+  lastRetryFn = null;
+  if (errorBannerEl) {
+    errorBannerEl.innerHTML = '';
+  }
+}
+
+function handleError(err, options = {}) {
+  const feature = options.feature || 'TechWisee';
+  const title = options.title || `${feature} request failed`;
+  const message = err?.message || 'Unable to complete the request.';
+  console.error(`[TechWisee] ${title}:`, err);
+
+  lastRetryFn = typeof options.retryFn === 'function' ? options.retryFn : null;
+  if (!errorBannerEl) return;
+
+  errorBannerEl.innerHTML = `
+    <div class="error-banner-bar" role="alert">
+      <div class="container error-banner-inner">
+        <div class="error-banner-copy">
+          <span style="color:var(--amber); flex-shrink:0; margin-top:2px;">${icon('alert-triangle', 17)}</span>
+          <div>
+            <strong>${escapeHtml(title)}:</strong>
+            <span style="color:var(--ink-secondary);"> ${escapeHtml(message)}</span>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          ${lastRetryFn ? `<button type="button" class="btn btn-primary btn-sm" data-action="retry-last-error">Retry</button>` : ''}
+          <button type="button" class="btn btn-ghost btn-sm" data-action="dismiss-error-banner">Dismiss</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
 
 function brandMarkSvg() {
   return `
@@ -244,20 +282,88 @@ function renderMain(updateHash = true) {
   }
 }
 
+async function loadCategoriesData() {
+  try {
+    const catRes = await api.getCategories();
+    store.categories = catRes.categories || [];
+    delete store.featureErrors.categories;
+    return true;
+  } catch (err) {
+    console.error('[TechWisee] Failed to load categories:', err);
+    store.featureErrors.categories = err.message || 'Unable to load categories.';
+    return false;
+  }
+}
+
+async function loadProductsData() {
+  try {
+    const prodRes = await api.getProducts();
+    allCatalogProducts = prodRes.products || [];
+    allCatalogProducts.forEach((p) => {
+      cachedProductsById[p.id] = p;
+    });
+    const pickIds = ['lap-zenbook-14', 'ph-pixel-9-pro', 'tv-lg-c4-55', 'hp-sony-xm5'];
+    store.featuredProducts = pickIds.map((id) => cachedProductsById[id]).filter(Boolean);
+    delete store.featureErrors.products;
+    return true;
+  } catch (err) {
+    console.error('[TechWisee] Failed to load product catalog:', err);
+    store.featureErrors.products = err.message || 'Unable to load product catalog.';
+    return false;
+  }
+}
+
+async function loadDiscoveriesData() {
+  try {
+    store.discoveries = await api.getDiscoveries();
+    delete store.featureErrors.discoveries;
+    return true;
+  } catch (err) {
+    console.error('[TechWisee] Failed to load discoveries:', err);
+    store.featureErrors.discoveries = err.message || 'Unable to load Today\'s Tech Discoveries.';
+    return false;
+  }
+}
+
+async function loadPriceRadarData() {
+  try {
+    const radarRes = await api.getPriceRadar();
+    store.priceRadarData = radarRes;
+    (radarRes.items || []).forEach(({ product }) => {
+      cachedProductsById[product.id] = product;
+    });
+    delete store.featureErrors.priceRadar;
+    return true;
+  } catch (err) {
+    console.error('[TechWisee] Failed to load Price Radar:', err);
+    store.featureErrors.priceRadar = err.message || 'Unable to load Price Radar listings.';
+    return false;
+  }
+}
+
 async function openSearchPage(query = '', category = 'all', scrollTop = true) {
   store.mobileMenuOpen = false;
   store.searchPageQuery = query;
   store.searchPageCategory = category || 'all';
-  const res = await api.searchCatalog({
-    q: query,
-    category: store.searchPageCategory === 'all' ? '' : store.searchPageCategory,
-  });
-  store.searchPageData = res;
-  [...(res.exact_matches || []), ...(res.similar_in_category || []), ...(res.cross_brand_alternatives || [])].forEach(
-    (p) => {
-      cachedProductsById[p.id] = p;
-    }
-  );
+  clearErrorBanner();
+
+  try {
+    const res = await api.searchCatalog({
+      q: query,
+      category: store.searchPageCategory === 'all' ? '' : store.searchPageCategory,
+    });
+    store.searchPageData = res;
+    delete store.featureErrors.search;
+    [...(res.exact_matches || []), ...(res.similar_in_category || []), ...(res.cross_brand_alternatives || [])].forEach(
+      (p) => {
+        cachedProductsById[p.id] = p;
+      }
+    );
+  } catch (err) {
+    console.error('[TechWisee] Product search failed:', err);
+    store.featureErrors.search = err.message || 'Unable to search catalog right now.';
+  }
+
   store.route = 'search';
   renderMain();
   if (scrollTop) {
@@ -265,14 +371,12 @@ async function openSearchPage(query = '', category = 'all', scrollTop = true) {
   }
 }
 
-async function openPriceRadarPage() {
+async function openPriceRadarPage(forceReload = false) {
   store.mobileMenuOpen = false;
-  if (!store.priceRadarData) {
-    store.priceRadarData = await api.getPriceRadar();
+  clearErrorBanner();
+  if (!store.priceRadarData || forceReload) {
+    await loadPriceRadarData();
   }
-  (store.priceRadarData.items || []).forEach(({ product }) => {
-    cachedProductsById[product.id] = product;
-  });
   store.route = 'price-radar';
   renderMain();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -280,26 +384,33 @@ async function openPriceRadarPage() {
 
 async function startCategoryConsult(categoryId) {
   store.mobileMenuOpen = false;
-  if (store.activeCategory !== categoryId) {
-    resetConsultation();
-    store.activeCategory = categoryId;
+  clearErrorBanner();
+  try {
+    const res = await api.getCategoryDetail(categoryId);
+    if (store.activeCategory !== categoryId) {
+      resetConsultation();
+      store.activeCategory = categoryId;
+    }
+    store.categoryDetail = res.category;
+    sanitizeAnswersForCategory(store.categoryDetail);
+    store.route = 'consult';
+    persistState();
+    renderMain();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    handleError(err, {
+      feature: 'Find My Match',
+      title: `Could not open ${categoryId} consultation`,
+      retryFn: () => startCategoryConsult(categoryId),
+    });
   }
-  const res = await api.getCategoryDetail(categoryId);
-  store.categoryDetail = res.category;
-  sanitizeAnswersForCategory(store.categoryDetail);
-  store.route = 'consult';
-  persistState();
-  renderMain();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function openFindMyMatch() {
   store.mobileMenuOpen = false;
-  if (store.activeCategory && store.categoryDetail && store.route !== 'categories') {
-    store.route = 'consult';
-    renderMain();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    return;
+  clearErrorBanner();
+  if (store.categories.length === 0) {
+    await loadCategoriesData();
   }
   store.route = 'categories';
   renderMain();
@@ -307,69 +418,75 @@ async function openFindMyMatch() {
 }
 
 async function loadProfileView() {
+  clearErrorBanner();
   if (!store.activeCategory) {
     store.route = 'categories';
     renderMain();
     return;
   }
-  const payload = {
-    category_id: store.activeCategory,
-    answers: store.answers,
-    mandatory_flags: store.mandatoryFlags,
-  };
-  const res = await api.buildProfile(payload);
-  store.profile = res.profile;
-  store.route = 'profile';
-  renderMain();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  try {
+    if (!store.categoryDetail) {
+      const catRes = await api.getCategoryDetail(store.activeCategory);
+      store.categoryDetail = catRes.category;
+    }
+    const payload = {
+      category_id: store.activeCategory,
+      answers: store.answers,
+      mandatory_flags: store.mandatoryFlags,
+    };
+    const res = await api.buildProfile(payload);
+    store.profile = res.profile;
+    store.route = 'profile';
+    renderMain();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    handleError(err, {
+      feature: 'Tech Profile',
+      title: 'Could not build your preference profile',
+      retryFn: () => loadProfileView(),
+    });
+  }
 }
 
 async function runRecommendations() {
+  clearErrorBanner();
   if (!store.activeCategory) {
     store.route = 'categories';
     renderMain();
     return;
   }
-  const payload = {
-    category_id: store.activeCategory,
-    answers: store.answers,
-    mandatory_flags: store.mandatoryFlags,
-    limit: 8,
-  };
-  const res = await api.recommend(payload);
-  store.results = res;
-  store.profile = res.profile;
-  (res.recommendations || []).forEach((p) => {
-    cachedProductsById[p.id] = p;
-  });
-  store.route = 'results';
-  renderMain();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  try {
+    if (!store.categoryDetail) {
+      const catRes = await api.getCategoryDetail(store.activeCategory);
+      store.categoryDetail = catRes.category;
+    }
+    const payload = {
+      category_id: store.activeCategory,
+      answers: store.answers,
+      mandatory_flags: store.mandatoryFlags,
+      limit: 8,
+    };
+    const res = await api.recommend(payload);
+    store.results = res;
+    store.profile = res.profile;
+    (res.recommendations || []).forEach((p) => {
+      cachedProductsById[p.id] = p;
+    });
+    store.route = 'results';
+    renderMain();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (err) {
+    handleError(err, {
+      feature: 'Recommendations',
+      title: 'Could not generate recommendations',
+      retryFn: () => runRecommendations(),
+    });
+  }
 }
 
-async function openComparePage() {
-  store.mobileMenuOpen = false;
-  const catId = store.compareCategory || store.activeCategory || 'laptops';
-  store.compareCategory = catId;
-
-  const prodRes = await api.getProducts({ category: catId });
-  compareCategoryProducts = prodRes.products || [];
-  compareCategoryProducts.forEach((p) => {
-    cachedProductsById[p.id] = p;
-  });
-
-  const validIds = store.compareIds.filter((id) => compareCategoryProducts.some((p) => p.id === id));
-  if (validIds.length === 1 && compareCategoryProducts.length >= 2) {
-    const firstOther = compareCategoryProducts.find((p) => p.id !== validIds[0]);
-    store.compareIds = firstOther ? [validIds[0], firstOther.id] : validIds;
-  } else if (validIds.length === 0 && compareCategoryProducts.length >= 2) {
-    store.compareIds = [compareCategoryProducts[0].id, compareCategoryProducts[1].id];
-  } else {
-    store.compareIds = validIds.slice(0, 2);
-  }
-
+async function runActiveComparison() {
   if (store.compareIds.length === 2 && store.compareIds[0] !== store.compareIds[1]) {
-    const answers = store.activeCategory === catId ? store.answers : {};
+    const answers = store.activeCategory === store.compareCategory ? store.answers : {};
     store.comparisonData = await api.compare({
       product_a_id: store.compareIds[0],
       product_b_id: store.compareIds[1],
@@ -377,6 +494,37 @@ async function openComparePage() {
     });
   } else {
     store.comparisonData = null;
+  }
+}
+
+async function openComparePage() {
+  store.mobileMenuOpen = false;
+  clearErrorBanner();
+  const catId = store.compareCategory || store.activeCategory || 'laptops';
+  store.compareCategory = catId;
+
+  try {
+    const prodRes = await api.getProducts({ category: catId });
+    compareCategoryProducts = prodRes.products || [];
+    compareCategoryProducts.forEach((p) => {
+      cachedProductsById[p.id] = p;
+    });
+
+    const validIds = store.compareIds.filter((id) => compareCategoryProducts.some((p) => p.id === id));
+    if (validIds.length === 1 && compareCategoryProducts.length >= 2) {
+      const firstOther = compareCategoryProducts.find((p) => p.id !== validIds[0]);
+      store.compareIds = firstOther ? [validIds[0], firstOther.id] : validIds;
+    } else if (validIds.length === 0 && compareCategoryProducts.length >= 2) {
+      store.compareIds = [compareCategoryProducts[0].id, compareCategoryProducts[1].id];
+    } else {
+      store.compareIds = validIds.slice(0, 2);
+    }
+
+    await runActiveComparison();
+    delete store.featureErrors.compare;
+  } catch (err) {
+    console.error('[TechWisee] Failed to load comparison:', err);
+    store.featureErrors.compare = err.message || 'Unable to load product comparison.';
   }
 
   store.route = 'compare';
@@ -389,20 +537,50 @@ async function openProductModal(productId) {
   let p = cachedProductsById[productId];
   let timing = p?.best_time_to_buy || null;
   let radar = p?.price_radar || null;
+
   if (!p || !timing || !radar) {
-    const res = await api.getProduct(productId);
-    p = res.product;
-    timing = res.best_time_to_buy;
-    radar = res.price_radar;
-    cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
+    try {
+      const res = await api.getProduct(productId);
+      p = res.product;
+      timing = res.best_time_to_buy;
+      radar = res.price_radar;
+      cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
+    } catch (err) {
+      console.error(`[TechWisee] Failed to load product "${productId}":`, err);
+      modalEl.classList.remove('hidden');
+      modalEl.innerHTML = `
+        <div class="modal-card" style="max-width:500px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <span class="eyebrow">Product Details Unavailable</span>
+            <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
+          </div>
+          <h3 style="font-family:var(--font-display); margin:0 0 8px;">Could not load product details</h3>
+          <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 18px;">${escapeHtml(err.message || 'Unable to fetch product specifications.')}</p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" data-action="retry-product-modal" data-id="${escapeHtml(productId)}">Retry</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
   }
 
   const isFav = store.favorites.includes(p.id);
   const isAlertOn = store.priceAlerts.includes(p.id);
+  const safeTiming = timing || {
+    has_sufficient_history: false,
+    status_message: 'Not enough price history to predict yet.',
+    suggested_action: 'MONITOR',
+    confidence: 'Low',
+    expected_discount_period: 'Seasonal category patterns',
+    explanation: 'Product price history details are currently unavailable.',
+  };
+
   const actionClass =
-    timing.suggested_action === 'BUY NOW'
+    safeTiming.suggested_action === 'BUY NOW'
       ? 'action-buy'
-      : timing.suggested_action === 'WAIT'
+      : safeTiming.suggested_action === 'WAIT'
         ? 'action-wait'
         : 'action-monitor';
 
@@ -413,40 +591,40 @@ async function openProductModal(productId) {
           <span class="eyebrow"><span class="dot"></span> Best Time to Buy</span>
           <div class="timing-period">
             ${
-              timing.has_sufficient_history
-                ? `Best time to buy: ${escapeHtml(timing.expected_discount_period)}`
-                : escapeHtml(timing.status_message)
+              safeTiming.has_sufficient_history
+                ? `Best time to buy: ${escapeHtml(safeTiming.expected_discount_period)}`
+                : escapeHtml(safeTiming.status_message)
             }
           </div>
         </div>
         <div class="timing-badges">
-          <span class="action-badge ${actionClass}">${escapeHtml(timing.suggested_action)}</span>
-          <span class="mono confidence-pill">Confidence: ${escapeHtml(timing.confidence)}</span>
+          <span class="action-badge ${actionClass}">${escapeHtml(safeTiming.suggested_action)}</span>
+          <span class="mono confidence-pill">Confidence: ${escapeHtml(safeTiming.confidence)}</span>
         </div>
       </div>
 
       ${
-        !timing.has_sufficient_history
+        !safeTiming.has_sufficient_history
           ? `<div class="timing-seasonal-note">
-              <strong>General Category Seasonal Pattern:</strong> ${escapeHtml(timing.expected_discount_period)}
+              <strong>General Category Seasonal Pattern:</strong> ${escapeHtml(safeTiming.expected_discount_period)}
             </div>`
           : `<div class="timing-scope-note">
-              <span>${escapeHtml(timing.scope_label)}</span>
+              <span>${escapeHtml(safeTiming.scope_label || '')}</span>
               ${
-                timing.history_summary
-                  ? `<span class="mono">Low ${formatINR(timing.history_summary.recorded_low)} · Avg ${formatINR(timing.history_summary.recorded_avg)} · High ${formatINR(timing.history_summary.recorded_high)} (${timing.history_summary.data_points} mo)</span>`
+                safeTiming.history_summary
+                  ? `<span class="mono">Low ${formatINR(safeTiming.history_summary.recorded_low)} · Avg ${formatINR(safeTiming.history_summary.recorded_avg)} · High ${formatINR(safeTiming.history_summary.recorded_high)} (${safeTiming.history_summary.data_points} mo)</span>`
                   : ''
               }
             </div>`
       }
 
-      <p class="timing-explanation">${escapeHtml(timing.explanation)}</p>
+      <p class="timing-explanation">${escapeHtml(safeTiming.explanation)}</p>
     </div>
   `;
 
   const radarHtml = renderPriceRadarTable(radar, p.full_name);
 
-  const specRows = Object.entries(p.specs)
+  const specRows = Object.entries(p.specs || {})
     .filter(([, v]) => typeof v !== 'boolean')
     .map(
       ([k, v]) => `
@@ -507,13 +685,13 @@ async function openProductModal(productId) {
         <div>
           <div class="eyebrow" style="margin-bottom:8px;">Key Strengths</div>
           <ul class="reason-list">
-            ${p.highlights.map((h) => `<li><span style="color:var(--emerald);">${icon('check', 14)}</span><span>${escapeHtml(h)}</span></li>`).join('')}
+            ${(p.highlights || []).map((h) => `<li><span style="color:var(--emerald);">${icon('check', 14)}</span><span>${escapeHtml(h)}</span></li>`).join('')}
           </ul>
         </div>
         <div>
           <div class="eyebrow" style="margin-bottom:8px;">Considerations</div>
           <ul class="reason-list">
-            ${p.caveats.map((c) => `<li><span style="color:var(--amber);">${icon('alert-triangle', 14)}</span><span>${escapeHtml(c)}</span></li>`).join('')}
+            ${(p.caveats || []).map((c) => `<li><span style="color:var(--amber);">${icon('alert-triangle', 14)}</span><span>${escapeHtml(c)}</span></li>`).join('')}
           </ul>
         </div>
       </div>
@@ -673,6 +851,14 @@ function updateSearchBody() {
 
   if (searchState.loading) {
     listEl.innerHTML = `<div style="padding:28px; text-align:center; color:var(--ink-muted); font-size:14px;">Searching catalog...</div>`;
+  } else if (searchState.error) {
+    listEl.innerHTML = `
+      <div style="padding:28px 20px; text-align:center;">
+        <div style="font-weight:600; margin-bottom:6px; color:var(--amber);">Search request failed</div>
+        <div style="font-size:13px; color:var(--ink-secondary); margin-bottom:14px;">${escapeHtml(searchState.error)}</div>
+        <button type="button" class="btn btn-primary btn-sm" data-action="retry-global-search">Retry Search</button>
+      </div>
+    `;
   } else if (items.length === 0) {
     listEl.innerHTML = `
       <div style="padding:32px 20px; text-align:center;">
@@ -734,6 +920,7 @@ async function runGlobalSearch() {
   if (!q && !cat) {
     searchState.results = allCatalogProducts.slice(0, 12);
     searchState.didYouMean = null;
+    searchState.error = '';
     searchState.activeIdx = 0;
     searchState.loading = false;
     updateSearchBody();
@@ -741,6 +928,7 @@ async function runGlobalSearch() {
   }
 
   searchState.loading = true;
+  searchState.error = '';
   updateSearchBody();
   try {
     const res = await api.searchCatalog({ q, category: cat });
@@ -751,6 +939,10 @@ async function runGlobalSearch() {
       cachedProductsById[p.id] = p;
     });
     searchState.activeIdx = 0;
+  } catch (err) {
+    console.error('[TechWisee] Global overlay search failed:', err);
+    searchState.error = err.message || 'Unable to complete search.';
+    searchState.results = [];
   } finally {
     searchState.loading = false;
     updateSearchBody();
@@ -759,6 +951,7 @@ async function runGlobalSearch() {
 
 function openSearchMenu() {
   searchState.open = true;
+  searchState.error = '';
   searchState.activeIdx = 0;
   if (!searchState.query.trim() && searchState.category === 'all') {
     searchState.results = allCatalogProducts.slice(0, 12);
@@ -798,18 +991,6 @@ function openDemoPurchaseNotice(name, url) {
   `;
 }
 
-function handleError(err) {
-  mainEl.innerHTML = `
-    <div class="container" style="padding:60px 24px;">
-      <div class="fallback-panel">
-        <h2 style="margin:0 0 8px;">Something went wrong</h2>
-        <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(err.message || 'Unable to complete request.')}</p>
-        <button type="button" class="btn btn-primary" data-action="go-home">Return Home</button>
-      </div>
-    </div>
-  `;
-}
-
 async function applyHashRoute() {
   if (suppressingHashEvent) return;
   const raw = window.location.hash.replace(/^#/, '');
@@ -826,25 +1007,51 @@ async function applyHashRoute() {
     await openSearchPage(q, store.searchPageCategory || 'all', false);
   } else if (raw.startsWith('consult/')) {
     const cat = raw.split('/')[1];
-    if (cat && store.categories.some((c) => c.id === cat)) {
+    if (cat) {
       await startCategoryConsult(cat);
+    } else {
+      store.route = 'categories';
+      renderMain(false);
     }
   } else if (raw === 'compare') {
     await openComparePage();
   } else if (raw === 'setup') {
     store.route = 'setup';
     renderMain(false);
-  } else if (raw === 'profile' && store.profile) {
-    store.route = 'profile';
-    renderMain(false);
-  } else if (raw === 'results' && store.results) {
-    store.route = 'results';
+  } else if (raw === 'profile') {
+    if (store.profile) {
+      store.route = 'profile';
+      renderMain(false);
+    } else if (store.activeCategory) {
+      await loadProfileView();
+    } else {
+      store.route = 'profile';
+      renderMain(false);
+    }
+  } else if (raw === 'results') {
+    if (store.results) {
+      store.route = 'results';
+      renderMain(false);
+    } else if (store.activeCategory) {
+      await runRecommendations();
+    } else {
+      store.route = 'results';
+      renderMain(false);
+    }
+  } else {
+    store.route = 'home';
     renderMain(false);
   }
 }
 
 window.addEventListener('hashchange', () => {
-  applyHashRoute().catch(handleError);
+  applyHashRoute().catch((err) =>
+    handleError(err, {
+      feature: 'Navigation',
+      title: 'Failed to load requested route',
+      retryFn: () => applyHashRoute(),
+    })
+  );
 });
 
 // Form submissions (Hero search, Search page, Optional local profile sign-in)
@@ -853,24 +1060,31 @@ document.addEventListener('submit', async (e) => {
   if (!form) return;
   const action = form.dataset.action;
 
-  if (action === 'hero-search-submit') {
-    e.preventDefault();
-    const val = document.getElementById('hero-search-input')?.value ?? store.heroSearchQuery;
-    store.heroSearchQuery = val;
-    await openSearchPage(val.trim(), 'all');
-  } else if (action === 'search-page-submit') {
-    e.preventDefault();
-    const val = document.getElementById('search-page-input')?.value ?? store.searchPageQuery;
-    await openSearchPage(val.trim(), store.searchPageCategory || 'all');
-  } else if (action === 'account-sign-in-submit') {
-    e.preventDefault();
-    const name = (document.getElementById('acc-name-input')?.value || '').trim();
-    const email = (document.getElementById('acc-email-input')?.value || '').trim();
-    if (!name) return;
-    store.userAccount = { signedIn: true, name, email };
-    persistState();
-    renderHeader();
-    openAccountModal();
+  try {
+    if (action === 'hero-search-submit') {
+      e.preventDefault();
+      const val = document.getElementById('hero-search-input')?.value ?? store.heroSearchQuery;
+      store.heroSearchQuery = val;
+      await openSearchPage(val.trim(), 'all');
+    } else if (action === 'search-page-submit') {
+      e.preventDefault();
+      const val = document.getElementById('search-page-input')?.value ?? store.searchPageQuery;
+      await openSearchPage(val.trim(), store.searchPageCategory || 'all');
+    } else if (action === 'account-sign-in-submit') {
+      e.preventDefault();
+      const name = (document.getElementById('acc-name-input')?.value || '').trim();
+      const email = (document.getElementById('acc-email-input')?.value || '').trim();
+      if (!name) return;
+      store.userAccount = { signedIn: true, name, email };
+      persistState();
+      renderHeader();
+      openAccountModal();
+    }
+  } catch (err) {
+    handleError(err, {
+      feature: 'Form Submission',
+      title: 'Could not submit request',
+    });
   }
 });
 
@@ -893,7 +1107,32 @@ document.addEventListener('click', async (e) => {
   }
 
   try {
-    if (action === 'open-search') {
+    if (action === 'dismiss-error-banner') {
+      clearErrorBanner();
+    } else if (action === 'retry-last-error') {
+      const fn = lastRetryFn;
+      clearErrorBanner();
+      if (fn) await fn();
+    } else if (action === 'retry-categories') {
+      await loadCategoriesData();
+      renderMain(false);
+    } else if (action === 'retry-discoveries') {
+      await loadDiscoveriesData();
+      const wrap = document.getElementById('discoveries-grid-wrap');
+      if (wrap) wrap.innerHTML = renderDiscoveryCards();
+      else renderMain(false);
+    } else if (action === 'retry-price-radar') {
+      await loadPriceRadarData();
+      renderMain(false);
+    } else if (action === 'retry-search-page') {
+      await openSearchPage(store.searchPageQuery || '', store.searchPageCategory || 'all', false);
+    } else if (action === 'retry-global-search') {
+      await runGlobalSearch();
+    } else if (action === 'retry-compare') {
+      await openComparePage();
+    } else if (action === 'retry-product-modal') {
+      await openProductModal(target.dataset.id);
+    } else if (action === 'open-search') {
       openSearchMenu();
     } else if (action === 'close-search') {
       closeSearchMenu();
@@ -932,11 +1171,13 @@ document.addEventListener('click', async (e) => {
         renderMain(false);
       }
     } else if (action === 'go-home') {
+      clearErrorBanner();
       store.route = 'home';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'go-categories') {
+      clearErrorBanner();
       store.route = 'categories';
       store.mobileMenuOpen = false;
       renderMain();
@@ -957,6 +1198,7 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'scroll-popular') {
       document.getElementById('explore-categories')?.scrollIntoView({ behavior: 'smooth' });
     } else if (action === 'go-results') {
+      clearErrorBanner();
       store.route = 'results';
       store.mobileMenuOpen = false;
       renderMain();
@@ -965,6 +1207,7 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'go-compare') {
       await openComparePage();
     } else if (action === 'go-setup') {
+      clearErrorBanner();
       store.route = 'setup';
       store.mobileMenuOpen = false;
       renderMain();
@@ -1041,7 +1284,7 @@ document.addEventListener('click', async (e) => {
       renderMain(false);
     } else if (action === 'toggle-mandatory') {
       const qid = target.dataset.qid;
-      const q = store.categoryDetail.questionnaire.find((item) => item.id === qid);
+      const q = store.categoryDetail?.questionnaire?.find((item) => item.id === qid);
       const current =
         store.mandatoryFlags[qid] !== undefined
           ? Boolean(store.mandatoryFlags[qid])
@@ -1156,7 +1399,11 @@ document.addEventListener('click', async (e) => {
       }
     }
   } catch (err) {
-    handleError(err);
+    handleError(err, {
+      feature: 'Action',
+      title: `Unable to complete action (${action})`,
+      retryFn: () => target.click(),
+    });
   }
 });
 
@@ -1198,21 +1445,22 @@ document.addEventListener('change', async (e) => {
       }
       store.compareIds[slot] = nextVal;
 
-      if (store.compareIds.length === 2 && store.compareIds[0] !== store.compareIds[1]) {
-        const answers = store.activeCategory === store.compareCategory ? store.answers : {};
-        store.comparisonData = await api.compare({
-          product_a_id: store.compareIds[0],
-          product_b_id: store.compareIds[1],
-          answers,
-        });
-      } else {
+      try {
+        await runActiveComparison();
+        delete store.featureErrors.compare;
+      } catch (compErr) {
+        console.error('[TechWisee] Failed to compare selected products:', compErr);
+        store.featureErrors.compare = compErr.message || 'Unable to compare these models.';
         store.comparisonData = null;
       }
       persistState();
       renderMain(false);
     }
   } catch (err) {
-    handleError(err);
+    handleError(err, {
+      feature: 'Selection',
+      title: 'Could not update selection',
+    });
   }
 });
 
@@ -1231,12 +1479,20 @@ document.addEventListener('input', (e) => {
     store.searchPageQuery = target.value;
     clearTimeout(searchPageDebounceTimer);
     searchPageDebounceTimer = setTimeout(async () => {
-      const pos = target.selectionStart;
-      await openSearchPage(store.searchPageQuery, store.searchPageCategory || 'all', false);
-      const inp = document.getElementById('search-page-input');
-      if (inp) {
-        inp.focus();
-        if (typeof pos === 'number') inp.setSelectionRange(pos, pos);
+      try {
+        const pos = target.selectionStart;
+        await openSearchPage(store.searchPageQuery, store.searchPageCategory || 'all', false);
+        const inp = document.getElementById('search-page-input');
+        if (inp) {
+          inp.focus();
+          if (typeof pos === 'number') inp.setSelectionRange(pos, pos);
+        }
+      } catch (err) {
+        handleError(err, {
+          feature: 'Search',
+          title: 'Live search failed',
+          retryFn: () => openSearchPage(store.searchPageQuery, store.searchPageCategory || 'all', false),
+        });
       }
     }, 220);
   } else if (action === 'radar-search-input') {
@@ -1298,7 +1554,13 @@ document.addEventListener('keydown', (e) => {
       const picked = searchState.results[searchState.activeIdx];
       if (picked) {
         closeSearchMenu();
-        openProductModal(picked.id);
+        openProductModal(picked.id).catch((err) =>
+          handleError(err, {
+            feature: 'Product Details',
+            title: 'Could not open selected product',
+            retryFn: () => openProductModal(picked.id),
+          })
+        );
       }
     }
     return;
@@ -1341,30 +1603,27 @@ document.addEventListener('keydown', (e) => {
 async function init() {
   applyTheme();
   renderFooter();
-  try {
-    const [catRes, prodRes, discRes, radarRes] = await Promise.all([
-      api.getCategories(),
-      api.getProducts(),
-      api.getDiscoveries(),
-      api.getPriceRadar(),
-    ]);
-    store.categories = catRes.categories || [];
-    allCatalogProducts = prodRes.products || [];
-    allCatalogProducts.forEach((p) => {
-      cachedProductsById[p.id] = p;
-    });
-    store.discoveries = discRes;
-    store.priceRadarData = radarRes;
-    const pickIds = ['lap-zenbook-14', 'ph-pixel-9-pro', 'tv-lg-c4-55', 'hp-sony-xm5'];
-    store.featuredProducts = pickIds.map((id) => cachedProductsById[id]).filter(Boolean);
 
-    if (window.location.hash && window.location.hash !== '#home') {
+  await Promise.allSettled([
+    loadCategoriesData(),
+    loadProductsData(),
+    loadDiscoveriesData(),
+    loadPriceRadarData(),
+  ]);
+
+  if (window.location.hash && window.location.hash !== '#home') {
+    try {
       await applyHashRoute();
-    } else {
+    } catch (err) {
+      handleError(err, {
+        feature: 'Navigation',
+        title: 'Unable to load requested view',
+        retryFn: () => applyHashRoute(),
+      });
       renderMain(false);
     }
-  } catch (err) {
-    handleError(err);
+  } else {
+    renderMain(false);
   }
 }
 

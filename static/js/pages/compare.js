@@ -54,11 +54,17 @@ export function renderCompare(categoryProducts = []) {
         </div>
 
         ${
-          !comp
-            ? `<div class="profile-card">
-                <p style="color:var(--ink-secondary); margin:0;">Select two distinct products above to inspect their side-by-side comparison.</p>
+          store.featureErrors?.compare
+            ? `<div class="fallback-panel">
+                <h3 style="margin:0 0 8px;">Unable to load product comparison</h3>
+                <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(store.featureErrors.compare)}</p>
+                <button type="button" class="btn btn-primary btn-sm" data-action="retry-compare">Retry Comparison</button>
               </div>`
-            : `
+            : !comp
+              ? `<div class="profile-card">
+                  <p style="color:var(--ink-secondary); margin:0;">Select two distinct products above to inspect their side-by-side comparison.</p>
+                </div>`
+              : `
           <div class="verdict-box">
             <span class="eyebrow" style="color:var(--accent);"><span class="dot"></span> ${
               comp.verdict.tailored_to_user ? 'Personalized Consultant Verdict' : 'Balanced Consultant Verdict'

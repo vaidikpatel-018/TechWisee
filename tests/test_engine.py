@@ -261,6 +261,35 @@ class TechWiseeEngineTests(unittest.TestCase):
         for bucket in ("popular", "good_value", "discoveries", "worth_exploring"):
             self.assertGreater(len(data["buckets"][bucket]), 0)
 
+    def test_api_error_handling_and_landing_module_exports(self):
+        # Regression: invalid limit or payload types return JSON 400 rather than HTML 500
+        r_bad_limit = self.client.post("/api/recommend", json={
+            "category_id": "laptops",
+            "answers": {"usage": "programming"},
+            "limit": "not-an-int",
+        })
+        self.assertEqual(r_bad_limit.status_code, 400)
+        self.assertIn("error", r_bad_limit.get_json())
+
+        r_bad_answers = self.client.post("/api/profile", json={
+            "category_id": "laptops",
+            "answers": ["not-a-dict"],
+        })
+        self.assertEqual(r_bad_answers.status_code, 400)
+        self.assertIn("error", r_bad_answers.get_json())
+
+        # Regression: unknown API endpoint returns JSON 404
+        r_missing_api = self.client.get("/api/nonexistent-endpoint")
+        self.assertEqual(r_missing_api.status_code, 404)
+        self.assertIn("error", r_missing_api.get_json())
+
+        # Regression: landing.js explicitly exports renderDiscoveryCards and renderLanding
+        landing_resp = self.client.get("/static/js/pages/landing.js")
+        landing_src = landing_resp.get_data(as_text=True)
+        landing_resp.close()
+        self.assertIn("export function renderDiscoveryCards()", landing_src)
+        self.assertIn("export function renderLanding()", landing_src)
+
 
 if __name__ == "__main__":
     unittest.main()

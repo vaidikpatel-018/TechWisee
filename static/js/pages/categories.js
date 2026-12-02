@@ -36,6 +36,16 @@ export function renderCategories() {
           Choose any category below to launch a tailored 60–90 second interactive consultation.
         </p>
 
+        ${
+          store.activeCategory && store.categoryDetail
+            ? `<div style="margin-top:14px;">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="start-category" data-category="${escapeHtml(store.activeCategory)}">
+                  ${icon('arrow-right', 14)} Resume ${escapeHtml(store.categoryDetail.name)} consultation
+                </button>
+              </div>`
+            : ''
+        }
+
         <div class="filter-pills">
           ${pills
             .map(
@@ -52,7 +62,14 @@ export function renderCategories() {
 
     <section>
       <div class="container">
-        <div class="categories-grid">
+        ${
+          store.featureErrors?.categories && store.categories.length === 0
+            ? `<div class="fallback-panel" style="margin-bottom:48px;">
+                <h3 style="margin:0 0 8px;">Unable to load electronics categories</h3>
+                <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(store.featureErrors.categories)}</p>
+                <button type="button" class="btn btn-primary btn-sm" data-action="retry-categories">Retry Categories</button>
+              </div>`
+            : `<div class="categories-grid">
           ${filtered
             .map(
               (cat) => `
@@ -76,7 +93,8 @@ export function renderCategories() {
             `
             )
             .join('')}
-        </div>
+        </div>`
+        }
       </div>
     </section>
   `;

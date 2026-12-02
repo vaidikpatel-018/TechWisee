@@ -37,13 +37,15 @@ const defaultState = {
   userAccount: { signedIn: false, name: '', email: '' },
   favorites: [],
   priceAlerts: [],
+  featureErrors: {},
 };
 
 function loadSaved() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
@@ -53,17 +55,26 @@ const saved = loadSaved();
 
 export const store = {
   ...defaultState,
-  theme: saved.theme || 'light',
-  activeCategory: saved.activeCategory || null,
-  answers: saved.answers || {},
-  mandatoryFlags: saved.mandatoryFlags || { budget: true },
-  compareIds: Array.isArray(saved.compareIds) ? saved.compareIds : [],
-  compareCategory: saved.compareCategory || 'laptops',
-  userAccount: saved.userAccount && typeof saved.userAccount === 'object'
-    ? { signedIn: Boolean(saved.userAccount.signedIn), name: saved.userAccount.name || '', email: saved.userAccount.email || '' }
-    : { signedIn: false, name: '', email: '' },
-  favorites: Array.isArray(saved.favorites) ? saved.favorites : [],
-  priceAlerts: Array.isArray(saved.priceAlerts) ? saved.priceAlerts : [],
+  theme: saved.theme === 'dark' ? 'dark' : 'light',
+  activeCategory: typeof saved.activeCategory === 'string' ? saved.activeCategory : null,
+  answers: saved.answers && typeof saved.answers === 'object' && !Array.isArray(saved.answers) ? saved.answers : {},
+  mandatoryFlags:
+    saved.mandatoryFlags && typeof saved.mandatoryFlags === 'object' && !Array.isArray(saved.mandatoryFlags)
+      ? saved.mandatoryFlags
+      : { budget: true },
+  compareIds: Array.isArray(saved.compareIds) ? saved.compareIds.filter((x) => typeof x === 'string') : [],
+  compareCategory: typeof saved.compareCategory === 'string' ? saved.compareCategory : 'laptops',
+  userAccount:
+    saved.userAccount && typeof saved.userAccount === 'object'
+      ? {
+          signedIn: Boolean(saved.userAccount.signedIn),
+          name: typeof saved.userAccount.name === 'string' ? saved.userAccount.name : '',
+          email: typeof saved.userAccount.email === 'string' ? saved.userAccount.email : '',
+        }
+      : { signedIn: false, name: '', email: '' },
+  favorites: Array.isArray(saved.favorites) ? saved.favorites.filter((x) => typeof x === 'string') : [],
+  priceAlerts: Array.isArray(saved.priceAlerts) ? saved.priceAlerts.filter((x) => typeof x === 'string') : [],
+  featureErrors: {},
 };
 
 export function persistState() {

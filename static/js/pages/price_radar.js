@@ -183,15 +183,23 @@ export function renderPriceRadarPage() {
     <section style="padding-bottom:84px;">
       <div class="container">
         ${
-          items.length === 0
+          store.featureErrors?.priceRadar
             ? `
+            <div class="fallback-panel">
+              <h3 style="margin:0 0 8px;">Unable to load Price Radar data</h3>
+              <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(store.featureErrors.priceRadar)}</p>
+              <button type="button" class="btn btn-primary btn-sm" data-action="retry-price-radar">Retry Price Radar</button>
+            </div>
+          `
+            : items.length === 0
+              ? `
             <div class="profile-card" style="text-align:center; padding:42px;">
               <h3 style="margin:0 0 8px;">No matching Price Radar entries</h3>
               <p style="color:var(--ink-secondary); margin:0 0 16px;">Try clearing your category or text filter to view all ${data?.total || 0} covered products.</p>
               <button type="button" class="btn btn-secondary" data-action="radar-reset-filters">Reset Filters</button>
             </div>
           `
-            : `
+              : `
             <div class="radar-list">
               ${items
                 .map(({ product: p, radar }) => {

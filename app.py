@@ -162,11 +162,20 @@ def api_profile():
     data = request.get_json(silent=True) or {}
     category_id = data.get("category_id")
     if not category_id or category_id not in CATEGORIES:
+        app.logger.warning("POST /api/profile rejected invalid category_id=%r", category_id)
         return jsonify({"error": "Valid category_id is required."}), 400
-    answers = data.get("answers") or {}
-    mandatory_flags = data.get("mandatory_flags") or {}
-    profile = build_tech_profile(category_id, answers, mandatory_flags)
-    return jsonify({"profile": profile})
+    answers = data.get("answers")
+    mandatory_flags = data.get("mandatory_flags")
+    if answers is not None and not isinstance(answers, dict):
+        return jsonify({"error": "answers must be a JSON object."}), 400
+    if mandatory_flags is not None and not isinstance(mandatory_flags, dict):
+        return jsonify({"error": "mandatory_flags must be a JSON object."}), 400
+    try:
+        profile = build_tech_profile(category_id, answers or {}, mandatory_flags or {})
+        return jsonify({"profile": profile})
+    except Exception as exc:
+        app.logger.exception("POST /api/profile failed for category_id=%s", category_id)
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/recommend", methods=["POST"])
@@ -174,15 +183,25 @@ def api_recommend():
     data = request.get_json(silent=True) or {}
     category_id = data.get("category_id")
     if not category_id or category_id not in CATEGORIES:
+        app.logger.warning("POST /api/recommend rejected invalid category_id=%r", category_id)
         return jsonify({"error": "Valid category_id is required."}), 400
-    answers = data.get("answers") or {}
-    mandatory_flags = data.get("mandatory_flags") or {}
-    limit = int(data.get("limit", 8))
+    answers = data.get("answers")
+    mandatory_flags = data.get("mandatory_flags")
+    if answers is not None and not isinstance(answers, dict):
+        return jsonify({"error": "answers must be a JSON object."}), 400
+    if mandatory_flags is not None and not isinstance(mandatory_flags, dict):
+        return jsonify({"error": "mandatory_flags must be a JSON object."}), 400
     try:
-        result = recommend_products(category_id, answers, mandatory_flags, limit=limit)
+        raw_limit = data.get("limit", 8)
+        limit = int(8 if raw_limit is None else raw_limit)
+        result = recommend_products(category_id, answers or {}, mandatory_flags or {}, limit=limit)
         return jsonify(result)
-    except Exception as exc:
+    except (ValueError, TypeError) as exc:
+        app.logger.warning("POST /api/recommend bad input for category_id=%s: %s", category_id, exc)
         return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception("POST /api/recommend failed for category_id=%s", category_id)
+        return jsonify({"error": str(exc)}), 500
 
 
 @app.route("/api/compare", methods=["POST"])
@@ -190,14 +209,35 @@ def api_compare():
     data = request.get_json(silent=True) or {}
     product_a_id = data.get("product_a_id")
     product_b_id = data.get("product_b_id")
-    answers = data.get("answers") or {}
+    answers = data.get("answers")
     if not product_a_id or not product_b_id:
         return jsonify({"error": "Both product_a_id and product_b_id are required."}), 400
+    if answers is not None and not isinstance(answers, dict):
+        return jsonify({"error": "answers must be a JSON object."}), 400
     try:
-        comparison = compare_products(product_a_id, product_b_id, answers)
+        comparison = compare_products(product_a_id, product_b_id, answers or {})
         return jsonify(comparison)
     except ValueError as exc:
+        app.logger.warning("POST /api/compare validation error (%s vs %s): %s", product_a_id, product_b_id, exc)
         return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception("POST /api/compare failed (%s vs %s)", product_a_id, product_b_id)
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.errorhandler(404)
+def handle_404(err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": f"API endpoint '{request.path}' not found."}), 404
+    return render_template("index.html"), 404
+
+
+@app.errorhandler(500)
+def handle_500(err):
+    app.logger.exception("Unhandled server error on %s", request.path)
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Internal server error while processing your request."}), 500
+    return render_template("index.html"), 500
 
 
 if __name__ == "__main__":
