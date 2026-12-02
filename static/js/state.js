@@ -1,0 +1,124 @@
+/**
+ * Client-side state store with localStorage persistence for preferences,
+ * theme, and side-by-side comparison selections.
+ */
+
+const STORAGE_KEY = 'techwise_state_v2';
+
+const defaultState = {
+  theme: 'light',
+  route: 'home',
+  categories: [],
+  featuredProducts: [],
+  activeCategory: null,
+  categoryDetail: null,
+  questionIndex: 0,
+  answers: {},
+  mandatoryFlags: { budget: true },
+  profile: null,
+  results: null,
+  sortBy: 'best_match',
+  brandFilter: 'all',
+  searchQuery: '',
+  compareIds: [],
+  compareCategory: 'laptops',
+  comparisonData: null,
+  mobileMenuOpen: false,
+};
+
+function loadSaved() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+const saved = loadSaved();
+
+export const store = {
+  ...defaultState,
+  theme: saved.theme || 'light',
+  activeCategory: saved.activeCategory || null,
+  answers: saved.answers || {},
+  mandatoryFlags: saved.mandatoryFlags || { budget: true },
+  compareIds: Array.isArray(saved.compareIds) ? saved.compareIds : [],
+  compareCategory: saved.compareCategory || 'laptops',
+};
+
+export function persistState() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        theme: store.theme,
+        activeCategory: store.activeCategory,
+        answers: store.answers,
+        mandatoryFlags: store.mandatoryFlags,
+        compareIds: store.compareIds,
+        compareCategory: store.compareCategory,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function resetConsultation() {
+  store.questionIndex = 0;
+  store.answers = {};
+  store.mandatoryFlags = { budget: true };
+  store.profile = null;
+  store.results = null;
+  store.brandFilter = 'all';
+  store.searchQuery = '';
+  persistState();
+}
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function formatINR(amount) {
+  const num = Math.round(Number(amount) || 0);
+  return `₹${num.toLocaleString('en-IN')}`;
+}
+
+export function sanitizeAnswersForCategory(categoryDetail) {
+  if (!categoryDetail || !categoryDetail.questionnaire) return;
+  const visibleQuestions = categoryDetail.questionnaire.filter((q) => {
+    if (!q.condition) return true;
+    const val = store.answers[q.condition.field];
+    if (q.condition.not_in && q.condition.not_in.includes(val)) return false;
+    if (q.condition.in && !q.condition.in.includes(val)) return false;
+    return true;
+  });
+  const visibleMap = new Map(visibleQuestions.map((q) => [q.id, q]));
+
+  for (const key of Object.keys(store.answers)) {
+    const q = visibleMap.get(key);
+    if (!q) {
+      delete store.answers[key];
+      continue;
+    }
+    const validIds = new Set(q.options.map((o) => o.id));
+    const cur = store.answers[key];
+    if (Array.isArray(cur)) {
+      const cleaned = cur.filter((id) => validIds.has(id));
+      if (cleaned.length > 0) {
+        store.answers[key] = cleaned;
+      } else {
+        delete store.answers[key];
+      }
+    } else if (!validIds.has(cur)) {
+      delete store.answers[key];
+    }
+  }
+}
