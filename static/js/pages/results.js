@@ -184,8 +184,8 @@ export function renderResults() {
       <div class="container" style="padding:60px 24px;">
         <div class="profile-card">
           <h2>No recommendations generated yet</h2>
-          <p style="color:var(--ink-secondary);">Start a category consultation to receive tailored hardware matches.</p>
-          <button type="button" class="btn btn-accent" data-action="go-categories">Explore Categories</button>
+          <p style="color:var(--ink-secondary);">Start a guided Find My Match consultation to receive tailored hardware matches.</p>
+          <button type="button" class="btn btn-accent" data-action="go-match">Start Find My Match</button>
         </div>
       </div>
     `;
@@ -209,6 +209,7 @@ export function renderResults() {
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary" data-action="edit-answers">${icon('edit-3', 15)} Edit Preferences</button>
               <button type="button" class="btn btn-ghost" data-action="retake-consult">${icon('rotate-ccw', 15)} Start Over</button>
+              <button type="button" class="btn btn-ghost" data-action="go-match">Change Category</button>
             </div>
           </div>
 
@@ -309,6 +310,7 @@ export function renderResults() {
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary" data-action="go-profile">${icon('sliders', 15)} Edit Profile</button>
             <button type="button" class="btn btn-ghost" data-action="retake-consult">${icon('rotate-ccw', 15)} New Consult</button>
+            <button type="button" class="btn btn-ghost" data-action="go-match">Change Category</button>
           </div>
         </div>
 

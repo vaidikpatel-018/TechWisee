@@ -9,7 +9,7 @@ export function renderProfile() {
         <div class="profile-card">
           <h2>No profile generated yet</h2>
           <p style="color:var(--ink-secondary);">Choose a category and complete a quick consultation first.</p>
-          <button class="btn btn-accent" data-action="go-categories">Choose Category</button>
+          <button type="button" class="btn btn-accent" data-action="go-match">Start Find My Match</button>
         </div>
       </div>
     `;
@@ -18,9 +18,14 @@ export function renderProfile() {
   return `
     <section class="profile-shell">
       <div class="consult-topbar" style="margin-bottom:20px;">
-        <button type="button" class="btn btn-ghost btn-sm" data-action="edit-answers">
-          ${icon('arrow-left', 15)} Back to Questionnaire
-        </button>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="edit-answers">
+            ${icon('arrow-left', 15)} Back to Questionnaire
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="go-match">
+            Change Category
+          </button>
+        </div>
         <span class="eyebrow"><span class="dot"></span> Step 02 · Confirm Your Tech Profile</span>
       </div>
 

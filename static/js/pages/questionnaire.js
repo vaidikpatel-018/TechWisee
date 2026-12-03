@@ -62,9 +62,9 @@ export function renderQuestionnaire() {
   return `
     <section class="consult-shell">
       <div class="consult-topbar">
-        <div style="display:flex; align-items:center; gap:10px;">
-          <button type="button" class="btn btn-ghost btn-sm" data-action="go-categories">
-            ${icon('arrow-left', 15)} Categories
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="go-match">
+            ${icon('arrow-left', 15)} Change Category
           </button>
           <span class="eyebrow"><span class="dot"></span> ${escapeHtml(cat.name)} Consultation</span>
         </div>

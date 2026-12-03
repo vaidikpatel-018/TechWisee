@@ -44,11 +44,14 @@ export function renderSearchPage() {
     data?.primary_category ||
     'Category';
 
+  const activeCatObj = activeCat !== 'all' ? store.categories.find((c) => c.id === activeCat) : null;
+  const activeCatName = activeCatObj?.name || 'Electronics';
+
   return `
     <section class="page-header" style="padding-bottom:24px;">
       <div class="container">
-        <span class="eyebrow"><span class="dot"></span> TechWisee Product Discovery</span>
-        <h1 class="section-title" style="margin-top:8px;">Search Electronics</h1>
+        <span class="eyebrow"><span class="dot"></span> ${q ? 'TechWisee Product Discovery' : activeCatObj ? 'Category Catalog Browser' : 'TechWisee Product Discovery'}</span>
+        <h1 class="section-title" style="margin-top:8px;">${!q && activeCatObj ? `Explore ${escapeHtml(activeCatName)}` : 'Search Electronics'}</h1>
 
         <form class="hero-search-form" style="margin:18px 0 14px; max-width:780px;" data-action="search-page-submit" role="search">
           <span class="hero-search-icon">${icon('search', 19)}</span>
@@ -137,9 +140,9 @@ export function renderSearchPage() {
             <div class="search-tier-section">
               <div class="search-section-head">
                 <div>
-                  <span class="search-tier-kicker">${q ? 'Primary Results' : 'Catalog Overview'}</span>
+                  <span class="search-tier-kicker">${q ? 'Primary Results' : activeCatObj ? `${escapeHtml(activeCatName)} Directory` : 'Catalog Overview'}</span>
                   <h2 class="search-tier-title">
-                    ${q ? 'Direct &amp; Exact Matches' : 'Popular Catalog Electronics'}
+                    ${q ? 'Direct &amp; Exact Matches' : activeCatObj ? `All ${escapeHtml(activeCatName)}` : 'Popular Catalog Electronics'}
                     <span class="search-tier-count">${exact.length}</span>
                   </h2>
                 </div>

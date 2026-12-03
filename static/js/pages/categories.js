@@ -30,21 +30,17 @@ export function renderCategories() {
   return `
     <section class="page-header">
       <div class="container">
-        <span class="eyebrow"><span class="dot"></span> Step 01 · Select Hardware Category</span>
-        <h1 class="section-title" style="font-size:clamp(2rem,3.4vw,2.8rem);">What are you shopping for today?</h1>
-        <p class="section-desc" style="margin-top:10px; max-width:600px;">
-          Choose any category below to launch a tailored 60–90 second interactive consultation.
+        <span class="eyebrow"><span class="dot"></span> Hardware Directory &middot; ${store.categories.length} Categories</span>
+        <h1 class="section-title" style="font-size:clamp(2rem,3.4vw,2.8rem);">Explore Electronics Categories</h1>
+        <p class="section-desc" style="margin-top:10px; max-width:620px;">
+          Browse every product category openly—inspect specifications, compare models side by side, and check illustrative Price Radar listings.
         </p>
 
-        ${
-          store.activeCategory && store.categoryDetail
-            ? `<div style="margin-top:14px;">
-                <button type="button" class="btn btn-secondary btn-sm" data-action="start-category" data-category="${escapeHtml(store.activeCategory)}">
-                  ${icon('arrow-right', 14)} Resume ${escapeHtml(store.categoryDetail.name)} consultation
-                </button>
-              </div>`
-            : ''
-        }
+        <div style="margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-accent btn-sm" data-action="go-match">
+            ${icon('sliders', 14)} Not sure what to pick? Start Find My Match
+          </button>
+        </div>
 
         <div class="filter-pills">
           ${pills
@@ -73,7 +69,7 @@ export function renderCategories() {
           ${filtered
             .map(
               (cat) => `
-              <button type="button" class="cat-tile" data-action="start-category" data-category="${escapeHtml(cat.id)}">
+              <button type="button" class="cat-tile" data-action="browse-category" data-category="${escapeHtml(cat.id)}">
                 <div class="cat-tile-media">
                   <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
                 </div>
@@ -85,8 +81,8 @@ export function renderCategories() {
                   <div style="font-size:13px; font-weight:600; color:var(--accent);">${escapeHtml(cat.tagline)}</div>
                   <span class="cat-tile-tagline">${escapeHtml(cat.description)}</span>
                   <div class="cat-tile-meta">
-                    <span>${cat.question_count} questions &middot; ~60s</span>
-                    <span class="cat-editorial-go">Start Consult ${icon('arrow-right', 13)}</span>
+                    <span>Specs &amp; Price Radar</span>
+                    <span class="cat-editorial-go">Browse Models ${icon('arrow-right', 13)}</span>
                   </div>
                 </div>
               </button>

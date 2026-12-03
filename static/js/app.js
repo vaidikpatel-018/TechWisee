@@ -12,6 +12,7 @@ import {
 } from './state.js';
 import { renderDiscoveryCards, renderLanding } from './pages/landing.js';
 import { renderCategories, setCategoryGroup } from './pages/categories.js';
+import { renderFindMyMatch } from './pages/find_match.js';
 import { getVisibleQuestions, renderQuestionnaire } from './pages/questionnaire.js';
 import { renderProfile } from './pages/profile.js';
 import { renderResults, renderResultsCards } from './pages/results.js';
@@ -224,7 +225,9 @@ function applyTheme() {
 
 function syncUrlHash() {
   let targetHash = `#${store.route}`;
-  if (store.route === 'consult' && store.activeCategory) {
+  if (store.route === 'match') {
+    targetHash = '#find-my-match';
+  } else if (store.route === 'consult' && store.activeCategory) {
     targetHash = `#consult/${store.activeCategory}`;
   } else if (store.route === 'search' && store.searchPageQuery) {
     targetHash = `#search/${encodeURIComponent(store.searchPageQuery)}`;
@@ -240,7 +243,7 @@ function syncUrlHash() {
 
 function renderHeader() {
   const count = store.compareIds.length;
-  const isMatchActive = ['consult', 'profile', 'results'].includes(store.route);
+  const isMatchActive = ['match', 'consult', 'profile', 'results'].includes(store.route);
   const isExploreActive = ['categories', 'search'].includes(store.route);
   const accountLabel = store.userAccount?.signedIn
     ? store.userAccount.name || 'Profile'
@@ -394,6 +397,8 @@ function renderMain(updateHash = true) {
     mainEl.innerHTML = renderLanding();
   } else if (store.route === 'categories') {
     mainEl.innerHTML = renderCategories();
+  } else if (store.route === 'match') {
+    mainEl.innerHTML = renderFindMyMatch();
   } else if (store.route === 'search') {
     mainEl.innerHTML = renderSearchPage();
   } else if (store.route === 'price-radar') {
@@ -535,22 +540,21 @@ async function startCategoryConsult(categoryId) {
   }
 }
 
-async function openFindMyMatch() {
+async function openFindMyMatch(updateHash = true) {
   store.mobileMenuOpen = false;
   clearErrorBanner();
   if (store.categories.length === 0) {
     await loadCategoriesData();
   }
-  store.route = 'categories';
-  renderMain();
+  store.route = 'match';
+  renderMain(updateHash);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function loadProfileView() {
   clearErrorBanner();
   if (!store.activeCategory) {
-    store.route = 'categories';
-    renderMain();
+    await openFindMyMatch();
     return;
   }
   try {
@@ -580,8 +584,7 @@ async function loadProfileView() {
 async function runRecommendations() {
   clearErrorBanner();
   if (!store.activeCategory) {
-    store.route = 'categories';
-    renderMain();
+    await openFindMyMatch();
     return;
   }
   try {
@@ -1024,6 +1027,8 @@ async function applyHashRoute() {
   } else if (raw === 'categories') {
     store.route = 'categories';
     renderMain(false);
+  } else if (raw === 'find-my-match' || raw === 'match') {
+    await openFindMyMatch(false);
   } else if (raw === 'price-radar') {
     await openPriceRadarPage();
   } else if (raw === 'search' || raw.startsWith('search/')) {
@@ -1034,8 +1039,7 @@ async function applyHashRoute() {
     if (cat) {
       await startCategoryConsult(cat);
     } else {
-      store.route = 'categories';
-      renderMain(false);
+      await openFindMyMatch(false);
     }
   } else if (raw === 'compare') {
     await openComparePage();
@@ -1222,10 +1226,17 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'go-categories') {
       closeModal(false);
       clearErrorBanner();
+      if (store.categories.length === 0) {
+        await loadCategoriesData();
+      }
       store.route = 'categories';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (action === 'browse-category') {
+      closeModal(false);
+      const cat = target.dataset.category || 'all';
+      await openSearchPage('', cat);
     } else if (action === 'go-match') {
       closeModal(false);
       await openFindMyMatch();
@@ -1439,6 +1450,13 @@ document.addEventListener('click', async (e) => {
       store.compareIds = store.compareIds.filter((x) => x !== target.dataset.id);
       persistState();
       syncCompareViews();
+    } else if (action === 'toggle-spec-help') {
+      const note = target.closest('.compare-label')?.querySelector('.spec-help-note');
+      if (note) {
+        const expanded = target.getAttribute('aria-expanded') === 'true';
+        target.setAttribute('aria-expanded', String(!expanded));
+        note.classList.toggle('hidden', expanded);
+      }
     }
   } catch (err) {
     handleError(err, {

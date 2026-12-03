@@ -302,7 +302,7 @@ export function renderLanding() {
               : store.categories
                   .map(
                     (cat) => `
-              <button type="button" class="cat-editorial-card" data-action="start-category" data-category="${escapeHtml(cat.id)}">
+              <button type="button" class="cat-editorial-card" data-action="browse-category" data-category="${escapeHtml(cat.id)}">
                 <div class="cat-editorial-media">
                   <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
                 </div>
@@ -313,7 +313,7 @@ export function renderLanding() {
                   </div>
                   <div class="cat-editorial-tagline">${escapeHtml(cat.tagline)}</div>
                   <div class="cat-editorial-meta">
-                    <span>${cat.question_count} guided steps</span>
+                    <span>Specs &amp; Price Radar</span>
                     <span class="cat-editorial-go">Explore ${icon('arrow-right', 13)}</span>
                   </div>
                 </div>

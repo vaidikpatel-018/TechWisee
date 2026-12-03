@@ -94,6 +94,7 @@ class TechWiseeEngineTests(unittest.TestCase):
             "/static/js/icons.js",
             "/static/js/pages/landing.js",
             "/static/js/pages/categories.js",
+            "/static/js/pages/find_match.js",
             "/static/js/pages/questionnaire.js",
             "/static/js/pages/profile.js",
             "/static/js/pages/results.js",
@@ -289,6 +290,106 @@ class TechWiseeEngineTests(unittest.TestCase):
         landing_resp.close()
         self.assertIn("export function renderDiscoveryCards()", landing_src)
         self.assertIn("export function renderLanding()", landing_src)
+
+        # Regression: Find My Match has a dedicated selector module separate from Explore browsing
+        app_resp = self.client.get("/static/js/app.js")
+        app_src = app_resp.get_data(as_text=True)
+        app_resp.close()
+        self.assertIn("import { renderFindMyMatch } from './pages/find_match.js'", app_src)
+        self.assertIn("store.route = 'match'", app_src)
+
+        find_match_resp = self.client.get("/static/js/pages/find_match.js")
+        find_match_src = find_match_resp.get_data(as_text=True)
+        find_match_resp.close()
+        self.assertIn("export function renderFindMyMatch()", find_match_src)
+        self.assertIn("data-action=\"start-category\"", find_match_src)
+
+        q_resp = self.client.get("/static/js/pages/questionnaire.js")
+        q_src = q_resp.get_data(as_text=True)
+        q_resp.close()
+        self.assertIn('data-action="go-match"', q_src)
+
+    def test_comparison_refinements_multi_category_sentinels_and_edge_cases(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from backend.data.catalog import get_product_by_id
+
+        # 1. Laptop comparison includes prioritized specs, storage TB formatting, upgradeability, verdict pillars, and plain drawbacks
+        lap_comp = compare_products("lap-air-m3-13", "lap-nitro-v15")
+        lap_labels = [r["label"] for r in lap_comp["rows"]]
+        for expected in ("Processor", "Graphics Card", "RAM", "Storage", "Display Size & Resolution", "Refresh Rate", "Estimated Battery Life", "Weight", "Upgradeability"):
+            self.assertIn(expected, lap_labels)
+        self.assertNotIn("Battery Capacity", lap_labels)  # Not in laptop catalog specs -> omitted rather than empty
+
+        ram_row = next(r for r in lap_comp["rows"] if r["key"] == "ram_gb")
+        self.assertFalse(ram_row["meaningful_diff"])  # Identical 16 GB RAM -> no diff or winner
+        self.assertEqual(ram_row["winner"], "tie")
+
+        verdict = lap_comp["verdict"]
+        self.assertIn("highlights", verdict)
+        self.assertIn("performance", verdict["highlights"])
+        self.assertIn("value", verdict["highlights"])
+        self.assertIn("portability", verdict["highlights"])
+        self.assertIn("Nitro V 15", verdict["choose_b"])
+        self.assertIn("MacBook Air 13", verdict["choose_a"])
+
+        nitro_drawbacks = " ".join(lap_comp["practical_considerations"]["b"]).lower()
+        self.assertIn("accurate", nitro_drawbacks)  # Translates ~65% sRGB into plain-English photo/color impact
+        self.assertIn("fan", nitro_drawbacks)
+
+        # Legit 1 TB storage formatting + modest battery life translation
+        legion_comp = compare_products("lap-legion-5i", "lap-air-m3-13")
+        legion_storage = next(r for r in legion_comp["rows"] if r["key"] == "storage_gb")
+        self.assertEqual(legion_storage["value_a"], "1 TB")
+        legion_drawbacks = " ".join(legion_comp["practical_considerations"]["a"]).lower()
+        self.assertIn("plug in more often", legion_drawbacks)
+
+        # 2. Other categories use category-specific specs (never laptop-only rows) and handle domain sentinels cleanly
+        hp_comp = compare_products("hp-ath-m50x", "hp-sony-xm5")
+        hp_keys = {r["key"] for r in hp_comp["rows"]}
+        self.assertNotIn("gpu_label", hp_keys)
+        self.assertNotIn("is_upgradeable", hp_keys)
+        hp_bat = next(r for r in hp_comp["rows"] if r["key"] == "battery_hours")
+        self.assertEqual(hp_bat["value_a"], "Wired — no battery required")
+        self.assertEqual(hp_bat["winner"], "tie")
+        hp_mic = next(r for r in hp_comp["rows"] if r["key"] == "mic_score")
+        self.assertEqual(hp_mic["value_a"], "None (wired audio only)")
+        self.assertEqual(hp_mic["winner"], "b")
+
+        spk_comp = compare_products("spk-edifier-mr4", "spk-jbl-charge5")
+        spk_bat = next(r for r in spk_comp["rows"] if r["key"] == "battery_hours")
+        self.assertEqual(spk_bat["value_a"], "AC powered — no internal battery")
+        self.assertEqual(spk_bat["winner"], "tie")
+        # Speaker sub-bass "60Hz" must NOT trigger a 60 Hz display refresh caveat
+        spk_drawbacks = " ".join(spk_comp["practical_considerations"]["a"]).lower()
+        self.assertNotIn("scrolling", spk_drawbacks)
+
+        mon_comp = compare_products("mon-dell-u2723qe", "mon-lg-27gp850")
+        mon_pd = next(r for r in mon_comp["rows"] if r["key"] == "usbc_pd_watts")
+        self.assertEqual(mon_pd["value_b"], "Not supported")
+        self.assertEqual(mon_pd["winner"], "a")
+
+        cam_comp = compare_products("cam-canon-r8", "cam-sony-a7iv")
+        cam_ibis = next(r for r in cam_comp["rows"] if r["key"] == "ibis_stops")
+        self.assertEqual(cam_ibis["value_a"], "Not equipped")
+        self.assertEqual(cam_ibis["winner"], "b")
+
+        # 3. Missing specifications & insufficient data handling
+        sparse_a = deepcopy(get_product_by_id("lap-air-m3-13"))
+        sparse_b = deepcopy(get_product_by_id("lap-zenbook-14"))
+        sparse_b["specs"]["ram_gb"] = None  # One product missing RAM
+        for k in ("gpu_label", "gpu_score", "storage_gb", "display_label", "display_score", "refresh_hz", "battery_hours", "weight_kg", "is_upgradeable"):
+            sparse_a["specs"][k] = None
+            sparse_b["specs"][k] = None
+
+        with patch("backend.engine.comparator.get_product_by_id", side_effect=lambda pid: sparse_a if pid == "lap-air-m3-13" else sparse_b):
+            sparse_comp = compare_products("lap-air-m3-13", "lap-zenbook-14")
+            sparse_keys = [r["key"] for r in sparse_comp["rows"]]
+            self.assertNotIn("storage_gb", sparse_keys)  # Missing on both -> omitted cleanly
+            ram_sparse = next(r for r in sparse_comp["rows"] if r["key"] == "ram_gb")
+            self.assertEqual(ram_sparse["value_b"], "Not specified")
+            self.assertEqual(ram_sparse["winner"], "tie")
+            self.assertIsNotNone(sparse_comp["verdict"]["insufficient_info"])
 
 
 if __name__ == "__main__":
