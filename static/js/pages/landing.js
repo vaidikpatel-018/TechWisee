@@ -80,14 +80,18 @@ export function renderDiscoveryCards() {
   return `
     <div class="discoveries-grid">
       ${items
-        .map((entry) =>
-          renderProductCard(entry.product, {
+        .map((entry) => {
+          const cleanReason = String(entry.reason || '').replace(
+            /^Rated ([^ ]+) across (\d+) reference reviews in ([^.]+)\./i,
+            'Illustrative catalogue rating $1 ($2 demo entries) in $3.'
+          );
+          return renderProductCard(entry.product, {
             badge: entry.badge,
-            summaryText: entry.reason,
+            summaryText: cleanReason,
             hasPriceRadar: entry.has_price_radar,
             radarLowestPrice: entry.radar_lowest_price,
-          })
-        )
+          });
+        })
         .join('')}
     </div>
   `;

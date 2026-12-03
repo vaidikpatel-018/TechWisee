@@ -1,6 +1,6 @@
 import { icon } from '../icons.js';
 import { renderPriceRadarTable } from '../pages/price_radar.js';
-import { getGroupedSpecifications } from '../specs.js';
+import { buildTechWiseeVerdict, getGroupedSpecifications } from '../specs.js';
 import { escapeHtml, formatINR, store } from '../state.js';
 import { getCategoryDisplayName } from './product_card.js';
 
@@ -167,8 +167,8 @@ function renderSpecsSection(product, categoryName) {
           ? `
         <div class="pd-ratings-box">
           <div class="pd-ratings-head">
-            <span class="pd-ratings-title">TechWisee Reference Indices</span>
-            <span class="pd-ratings-note">Normalized catalog scores (out of 10) used for ranking &amp; comparisons</span>
+            <span class="pd-ratings-title">Internal Catalogue Evaluation Scores</span>
+            <span class="pd-ratings-note">Internal heuristic scores (out of 10) used by the matching &amp; comparison engine — not independent reviews or lab ratings</span>
           </div>
           <div class="pd-ratings-grid">
             ${ratings
@@ -195,6 +195,54 @@ function renderSpecsSection(product, categoryName) {
   `;
 }
 
+function renderVerdictSection(product) {
+  const { bestSuitedFor, thinkTwiceIf } = buildTechWiseeVerdict(product);
+  if (!bestSuitedFor && !thinkTwiceIf) return '';
+
+  return `
+    <section class="pd-section pd-verdict-section" aria-labelledby="pd-verdict-heading">
+      <div class="pd-section-head" style="margin-bottom:12px;">
+        <div>
+          <span class="eyebrow"><span class="dot"></span> Editorial Summary</span>
+          <h3 id="pd-verdict-heading" class="pd-section-title">TechWisee Verdict</h3>
+        </div>
+        <span class="pd-section-meta">Derived from catalogue specs &amp; trade-offs</span>
+      </div>
+
+      <div class="pd-verdict-card">
+        <div class="pd-verdict-grid ${!bestSuitedFor || !thinkTwiceIf ? 'single-col' : ''}">
+          ${
+            bestSuitedFor
+              ? `
+            <div class="pd-verdict-col suited">
+              <h4 class="pd-verdict-label">
+                ${icon('compass', 15)}
+                <span>Best suited for</span>
+              </h4>
+              <p class="pd-verdict-text">${escapeHtml(bestSuitedFor)}</p>
+            </div>
+          `
+              : ''
+          }
+          ${
+            thinkTwiceIf
+              ? `
+            <div class="pd-verdict-col caution">
+              <h4 class="pd-verdict-label">
+                ${icon('info', 15)}
+                <span>Think twice if</span>
+              </h4>
+              <p class="pd-verdict-text">${escapeHtml(thinkTwiceIf)}</p>
+            </div>
+          `
+              : ''
+          }
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 export function renderProductDetailModalHtml(product, timing, radar) {
   const categoryName = getCategoryDisplayName(product.category);
   const isFav = store.favorites.includes(product.id);
@@ -204,14 +252,18 @@ export function renderProductDetailModalHtml(product, timing, radar) {
   const lowestOffer = radar?.has_radar_data ? radar.lowest_offer : null;
 
   return `
-    <div class="modal-card pd-modal">
+    <div class="modal-card pd-modal" tabindex="-1">
       <div class="pd-topbar">
         <div class="pd-breadcrumb">
           <span>${escapeHtml(product.brand)}</span>
           <span class="pd-sep" aria-hidden="true">/</span>
           <span>${escapeHtml(categoryName)}</span>
-          <span class="pd-rating-inline" title="Reference rating (${product.review_count} demo reviews)">
-            ${icon('star', 13)} ${product.rating} (${product.review_count})
+          <span
+            class="pd-rating-inline"
+            title="Illustrative catalogue rating (${product.review_count} demo entries) — not verified customer reviews"
+          >
+            <span class="pd-rating-score">${icon('star', 13)}<span>${product.rating}</span></span>
+            <span class="pd-rating-disclosure">Illustrative catalogue rating &middot; Demo data (${product.review_count} sample)</span>
           </span>
         </div>
         <button type="button" class="icon-btn pd-close-btn" data-action="close-modal" aria-label="Close product details">
@@ -222,7 +274,7 @@ export function renderProductDetailModalHtml(product, timing, radar) {
       <div class="pd-hero">
         <div class="pd-media-col">
           <div class="pd-media-frame">
-            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.full_name)}" />
+            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.full_name)} — representative ${escapeHtml(categoryName)} category artwork" />
           </div>
           <div class="pd-media-caption">
             ${icon('image', 13)}
@@ -230,7 +282,7 @@ export function renderProductDetailModalHtml(product, timing, radar) {
               ${
                 isSvg
                   ? 'Category illustration — representative artwork, not a model-specific photo'
-                  : 'Category studio visual — representative scene, not a model-specific photo'
+                  : 'Representative category artwork — not a model-specific photograph'
               }
             </span>
           </div>
@@ -239,7 +291,7 @@ export function renderProductDetailModalHtml(product, timing, radar) {
         <div class="pd-summary-col">
           <div>
             <div class="pd-brand-line">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)}</div>
-            <h2 class="pd-title">${escapeHtml(product.full_name)}</h2>
+            <h2 id="modal-dialog-title" class="pd-title">${escapeHtml(product.full_name)}</h2>
 
             <div class="pd-price-block">
               <div class="pd-price-main">${formatINR(product.price)}</div>
@@ -358,6 +410,8 @@ export function renderProductDetailModalHtml(product, timing, radar) {
           </div>
         </div>
       </section>
+
+      ${renderVerdictSection(product)}
 
       <section id="pd-price-radar" class="pd-section" aria-label="Price Radar">
         ${renderPriceRadarTable(radar, product.full_name)}

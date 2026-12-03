@@ -46,29 +46,131 @@ let searchPageDebounceTimer = null;
 let suppressingHashEvent = false;
 let lastRetryFn = null;
 let activeModalProductId = null;
+let modalOpenerEl = null;
+let modalOpenerFallback = null;
+let searchOpenerEl = null;
 
-function showModal(html, preserveProductId = null) {
+function getFocusableElements(container) {
+  if (!container) return [];
+  const selector = [
+    'a[href]',
+    'button:not([disabled])',
+    'input:not([disabled]):not([type="hidden"])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(', ');
+  return [...container.querySelectorAll(selector)].filter(
+    (el) => !el.hasAttribute('disabled') && el.getClientRects().length > 0
+  );
+}
+
+function captureModalOpener(explicitEl = null) {
+  let el = explicitEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  if (el && searchEl.contains(el)) {
+    el = searchOpenerEl && searchOpenerEl.isConnected ? searchOpenerEl : document.querySelector('.search-trigger');
+  }
+  modalOpenerEl = el;
+  modalOpenerFallback = null;
+  if (!el || !el.dataset) return;
+  if (el.dataset.action && el.dataset.id) {
+    const safeAction = CSS.escape(el.dataset.action);
+    const safeId = CSS.escape(el.dataset.id);
+    modalOpenerFallback = `[data-action="${safeAction}"][data-id="${safeId}"]`;
+  } else if (el.dataset.action) {
+    modalOpenerFallback = `[data-action="${CSS.escape(el.dataset.action)}"]`;
+  }
+}
+
+function showModal(html, options = {}) {
+  const { preserveProductId = null, dialogLabel = 'Dialog', focusSelector = null, openerEl = null } =
+    typeof options === 'string' ? { preserveProductId: options } : options;
+
+  const wasHidden = modalEl.classList.contains('hidden');
+  if (wasHidden) {
+    captureModalOpener(openerEl);
+  }
+
   const prevCard = modalEl.querySelector('.modal-card');
+  const prevProductId = activeModalProductId;
   const prevScroll =
-    preserveProductId && activeModalProductId === preserveProductId && prevCard
+    preserveProductId && prevProductId === preserveProductId && prevCard
       ? prevCard.scrollTop
       : 0;
+
+  let prevFocusedAction = null;
+  let prevFocusedId = null;
+  if (!wasHidden && document.activeElement instanceof HTMLElement && modalEl.contains(document.activeElement)) {
+    prevFocusedAction = document.activeElement.dataset?.action || null;
+    prevFocusedId = document.activeElement.dataset?.id || null;
+  }
 
   activeModalProductId = preserveProductId;
   modalEl.classList.remove('hidden');
   document.body.classList.add('modal-open');
   modalEl.innerHTML = html;
 
+  const titleEl = modalEl.querySelector('#modal-dialog-title');
+  if (titleEl) {
+    modalEl.setAttribute('aria-labelledby', 'modal-dialog-title');
+    modalEl.removeAttribute('aria-label');
+  } else {
+    modalEl.removeAttribute('aria-labelledby');
+    modalEl.setAttribute('aria-label', dialogLabel);
+  }
+
   const nextCard = modalEl.querySelector('.modal-card');
   if (nextCard) {
     nextCard.scrollTop = prevScroll;
+    if (!nextCard.hasAttribute('tabindex')) {
+      nextCard.setAttribute('tabindex', '-1');
+    }
   }
+
+  // Keep keyboard focus inside the modal cleanly across opens, refreshes, and transitions
+  let targetFocus = null;
+  if (preserveProductId && prevProductId === preserveProductId && prevFocusedAction) {
+    const actionSel = `[data-action="${CSS.escape(prevFocusedAction)}"]`;
+    const candidates = [...modalEl.querySelectorAll(actionSel)];
+    targetFocus =
+      candidates.find((c) => !prevFocusedId || c.dataset?.id === prevFocusedId) ||
+      candidates[0] ||
+      null;
+  }
+  if (!targetFocus && focusSelector) {
+    targetFocus = modalEl.querySelector(focusSelector);
+  }
+  if (!targetFocus) {
+    targetFocus =
+      modalEl.querySelector('.pd-close-btn, [data-action="close-modal"]') ||
+      getFocusableElements(modalEl)[0] ||
+      nextCard;
+  }
+  targetFocus?.focus({ preventScroll: true });
 }
 
-function closeModal() {
+function closeModal(restoreFocus = true) {
+  const opener = modalOpenerEl;
+  const fallbackSel = modalOpenerFallback;
   activeModalProductId = null;
+  modalOpenerEl = null;
+  modalOpenerFallback = null;
   modalEl.classList.add('hidden');
+  modalEl.removeAttribute('aria-labelledby');
+  modalEl.removeAttribute('aria-label');
   document.body.classList.remove('modal-open');
+
+  if (!restoreFocus) return;
+  if (opener && opener.isConnected && opener.getClientRects().length > 0) {
+    opener.focus({ preventScroll: true });
+    return;
+  }
+  if (fallbackSel) {
+    const liveMatch = [...document.querySelectorAll(fallbackSel)].find(
+      (el) => !modalEl.contains(el) && el.getClientRects().length > 0
+    );
+    liveMatch?.focus({ preventScroll: true });
+  }
 }
 
 function clearErrorBanner() {
@@ -560,7 +662,7 @@ async function openComparePage() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-async function openProductModal(productId) {
+async function openProductModal(productId, openerEl = null) {
   let p = cachedProductsById[productId];
   let timing = p?.best_time_to_buy || null;
   let radar = p?.price_radar || null;
@@ -574,38 +676,46 @@ async function openProductModal(productId) {
       cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
     } catch (err) {
       console.error(`[TechWisee] Failed to load product "${productId}":`, err);
-      showModal(`
-        <div class="modal-card" style="max-width:500px;">
+      showModal(
+        `
+        <div class="modal-card" style="max-width:500px;" tabindex="-1">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <span class="eyebrow">Product Details Unavailable</span>
             <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
           </div>
-          <h3 style="font-family:var(--font-display); margin:0 0 8px;">Could not load product details</h3>
+          <h3 id="modal-dialog-title" style="font-family:var(--font-display); margin:0 0 8px;">Could not load product details</h3>
           <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 18px;">${escapeHtml(err.message || 'Unable to fetch product specifications.')}</p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" data-action="retry-product-modal" data-id="${escapeHtml(productId)}">Retry</button>
             <button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>
           </div>
         </div>
-      `);
+      `,
+        { dialogLabel: 'Product details unavailable', openerEl }
+      );
       return;
     }
   }
 
-  showModal(renderProductDetailModalHtml(p, timing, radar), p.id);
+  showModal(renderProductDetailModalHtml(p, timing, radar), {
+    preserveProductId: p.id,
+    dialogLabel: p.full_name,
+    openerEl,
+  });
 }
 
-function openAccountModal() {
+function openAccountModal(openerEl = null) {
   const signedIn = Boolean(store.userAccount?.signedIn);
   const favItems = store.favorites.map((id) => cachedProductsById[id]).filter(Boolean);
   const alertItems = store.priceAlerts.map((id) => cachedProductsById[id]).filter(Boolean);
 
-  showModal(`
-    <div class="modal-card" style="max-width:560px;">
+  showModal(
+    `
+    <div class="modal-card" style="max-width:560px;" tabindex="-1">
       <div class="pd-topbar" style="padding:0 0 14px; margin-bottom:16px;">
         <div>
           <span class="eyebrow"><span class="dot"></span> Optional Account &amp; Saved Items</span>
-          <h2 style="font-family:var(--font-display); font-size:22px; margin:6px 0 0;">
+          <h2 id="modal-dialog-title" style="font-family:var(--font-display); font-size:22px; margin:6px 0 0;">
             ${signedIn ? `Welcome, ${escapeHtml(store.userAccount.name || 'TechWisee Member')}` : 'Guest Mode Active'}
           </h2>
         </div>
@@ -682,7 +792,9 @@ function openAccountModal() {
         </div>
       </div>
     </div>
-  `);
+  `,
+    { dialogLabel: 'Optional account and saved items', openerEl }
+  );
 }
 
 function renderSearchShell() {
@@ -837,7 +949,12 @@ async function runGlobalSearch() {
   }
 }
 
-function openSearchMenu() {
+function openSearchMenu(openerEl = null) {
+  const wasClosed = !searchState.open;
+  if (wasClosed) {
+    const candidate = openerEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    searchOpenerEl = candidate && !searchEl.contains(candidate) && !modalEl.contains(candidate) ? candidate : null;
+  }
   searchState.open = true;
   searchState.error = '';
   searchState.activeIdx = 0;
@@ -854,20 +971,26 @@ function openSearchMenu() {
   }
 }
 
-function closeSearchMenu() {
+function closeSearchMenu(restoreFocus = true) {
+  const opener = searchOpenerEl;
+  searchOpenerEl = null;
   searchState.open = false;
   searchEl.classList.add('hidden');
+  if (restoreFocus && opener && opener.isConnected && opener.getClientRects().length > 0) {
+    opener.focus({ preventScroll: true });
+  }
 }
 
-function openDemoPurchaseNotice(name, url) {
+function openDemoPurchaseNotice(name, url, openerEl = null) {
   const returnProductId = activeModalProductId;
-  showModal(`
-    <div class="modal-card" style="max-width:520px;">
+  showModal(
+    `
+    <div class="modal-card" style="max-width:520px;" tabindex="-1">
       <div class="pd-topbar" style="padding:0 0 12px; margin-bottom:14px;">
         <span class="eyebrow"><span class="dot"></span> Advisory Disclosure</span>
         <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
       </div>
-      <h3 style="font-family:var(--font-display); font-size:21px; margin:0 0 10px;">Sample Retail Link Placeholder</h3>
+      <h3 id="modal-dialog-title" style="font-family:var(--font-display); font-size:21px; margin:0 0 10px;">Sample Retail Link Placeholder</h3>
       <p style="font-size:14.5px; color:var(--ink-secondary); margin:0 0 14px; line-height:1.58;">
         TechWisee is an independent discovery and advisory platform—it does not sell products directly or scrape live retail stores. In a live deployment, this link routes to verified retail listings for <strong>${escapeHtml(name)}</strong>.
       </p>
@@ -883,7 +1006,13 @@ function openDemoPurchaseNotice(name, url) {
         <button type="button" class="btn btn-primary" data-action="close-modal">Got it</button>
       </div>
     </div>
-  `);
+  `,
+    {
+      dialogLabel: 'Sample retail link placeholder notice',
+      focusSelector: '.modal-card [data-action="open-product"], .modal-card .btn-primary',
+      openerEl,
+    }
+  );
 }
 
 async function applyHashRoute() {
@@ -1042,24 +1171,24 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'retry-product-modal') {
       await openProductModal(target.dataset.id);
     } else if (action === 'open-search') {
-      closeModal();
-      openSearchMenu();
+      closeModal(false);
+      openSearchMenu(target);
     } else if (action === 'close-search') {
       closeSearchMenu();
     } else if (action === 'search-open-full') {
       const q = searchState.query;
       const cat = searchState.category;
-      closeSearchMenu();
+      closeSearchMenu(false);
       await openSearchPage(q, cat);
     } else if (action === 'search-suggestion') {
       const query = target.dataset.query || '';
       store.heroSearchQuery = query;
-      closeModal();
+      closeModal(false);
       await openSearchPage(query, 'all');
     } else if (action === 'search-page-cat') {
       await openSearchPage(store.searchPageQuery, target.dataset.category || 'all', false);
     } else if (action === 'go-search-page') {
-      closeModal();
+      closeModal(false);
       await openSearchPage(store.searchPageQuery || '', 'all');
     } else if (action === 'search-cat-filter') {
       searchState.category = target.dataset.category;
@@ -1067,8 +1196,9 @@ document.addEventListener('click', async (e) => {
       document.getElementById('global-search-input')?.focus();
     } else if (action === 'search-pick') {
       const id = target.dataset.id;
-      closeSearchMenu();
-      await openProductModal(id);
+      const opener = searchOpenerEl;
+      closeSearchMenu(false);
+      await openProductModal(id, opener);
     } else if (action === 'set-discovery-tab') {
       store.discoveryTab = target.dataset.tab || 'all';
       const wrap = document.getElementById('discoveries-grid-wrap');
@@ -1083,24 +1213,24 @@ document.addEventListener('click', async (e) => {
         renderMain(false);
       }
     } else if (action === 'go-home') {
-      closeModal();
+      closeModal(false);
       clearErrorBanner();
       store.route = 'home';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'go-categories') {
-      closeModal();
+      closeModal(false);
       clearErrorBanner();
       store.route = 'categories';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'go-match') {
-      closeModal();
+      closeModal(false);
       await openFindMyMatch();
     } else if (action === 'go-price-radar') {
-      closeModal();
+      closeModal(false);
       await openPriceRadarPage();
     } else if (action === 'radar-cat-filter') {
       store.radarCategory = target.dataset.category || 'all';
@@ -1117,19 +1247,19 @@ document.addEventListener('click', async (e) => {
       const sectionEl = document.getElementById(target.dataset.target || '');
       sectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (action === 'go-results') {
-      closeModal();
+      closeModal(false);
       clearErrorBanner();
       store.route = 'results';
       store.mobileMenuOpen = false;
       renderMain();
     } else if (action === 'go-profile') {
-      closeModal();
+      closeModal(false);
       await loadProfileView();
     } else if (action === 'go-compare') {
-      closeModal();
+      closeModal(false);
       await openComparePage();
     } else if (action === 'go-setup') {
-      closeModal();
+      closeModal(false);
       clearErrorBanner();
       store.route = 'setup';
       store.mobileMenuOpen = false;
@@ -1145,7 +1275,7 @@ document.addEventListener('click', async (e) => {
       renderHeader();
     } else if (action === 'open-account-modal') {
       store.mobileMenuOpen = false;
-      openAccountModal();
+      openAccountModal(target);
     } else if (action === 'account-sign-out') {
       store.userAccount = { signedIn: false, name: '', email: '' };
       persistState();
@@ -1180,7 +1310,7 @@ document.addEventListener('click', async (e) => {
       setCategoryGroup(target.dataset.group);
       renderMain(false);
     } else if (action === 'start-category') {
-      closeModal();
+      closeModal(false);
       await startCategoryConsult(target.dataset.category);
     } else if (action === 'select-option') {
       const qid = target.dataset.qid;
@@ -1273,11 +1403,11 @@ document.addEventListener('click', async (e) => {
       store.searchQuery = '';
       renderMain(false);
     } else if (action === 'open-product') {
-      await openProductModal(target.dataset.id);
+      await openProductModal(target.dataset.id, target);
     } else if (action === 'close-modal') {
       closeModal();
     } else if (action === 'demo-purchase-link') {
-      openDemoPurchaseNotice(target.dataset.name, target.dataset.url);
+      openDemoPurchaseNotice(target.dataset.name, target.dataset.url, target);
     } else if (action === 'toggle-compare') {
       const id = target.dataset.id;
       const cat = target.dataset.category;
@@ -1429,12 +1559,27 @@ document.addEventListener('input', (e) => {
 });
 
 // Global shortcuts & keyboard support for role="button" cards
+document.addEventListener('focusin', (e) => {
+  const activeDialog = !modalEl.classList.contains('hidden')
+    ? modalEl
+    : searchState.open
+    ? searchEl
+    : null;
+  if (!activeDialog || activeDialog.contains(e.target)) return;
+  const focusables = getFocusableElements(activeDialog);
+  const fallbackPanel = activeDialog.querySelector('.modal-card, .search-panel');
+  (focusables[0] || fallbackPanel)?.focus({ preventScroll: true });
+});
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (searchState.open) {
       closeSearchMenu();
     } else {
+      if (!modalEl.classList.contains('hidden')) {
+        closeModal(false);
+      }
       openSearchMenu();
     }
     return;
@@ -1451,7 +1596,40 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.key === 'Tab') {
+    const activeDialog = !modalEl.classList.contains('hidden')
+      ? modalEl
+      : searchState.open
+      ? searchEl
+      : null;
+    if (activeDialog) {
+      const focusables = getFocusableElements(activeDialog);
+      if (!focusables.length) {
+        e.preventDefault();
+        const fallbackPanel = activeDialog.querySelector('.modal-card, .search-panel');
+        fallbackPanel?.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const current = document.activeElement;
+      if (!activeDialog.contains(current)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus({ preventScroll: true });
+      } else if (e.shiftKey && (current === first || current === activeDialog.querySelector('.modal-card'))) {
+        e.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!e.shiftKey && current === last) {
+        e.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+      return;
+    }
+  }
+
   if (searchState.open) {
+    const onControl = e.target.closest && e.target.closest('button, a');
+    if (onControl) return;
     const maxIdx = Math.min(searchState.results.length, 18) - 1;
     if (e.key === 'ArrowDown' && maxIdx >= 0) {
       e.preventDefault();
@@ -1465,12 +1643,13 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       const picked = searchState.results[searchState.activeIdx];
       if (picked) {
-        closeSearchMenu();
-        openProductModal(picked.id).catch((err) =>
+        const opener = searchOpenerEl;
+        closeSearchMenu(false);
+        openProductModal(picked.id, opener).catch((err) =>
           handleError(err, {
             feature: 'Product Details',
             title: 'Could not open selected product',
-            retryFn: () => openProductModal(picked.id),
+            retryFn: () => openProductModal(picked.id, opener),
           })
         );
       }

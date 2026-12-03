@@ -55,8 +55,12 @@ export function renderProductCard(product, options = {}) {
       <div class="product-card-body">
         <div class="product-card-meta">
           <span class="product-card-kicker">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)}</span>
-          <span class="product-card-rating" title="Reference rating (${product.review_count} demo reviews)">
-            ${icon('star', 13)} ${product.rating}
+          <span
+            class="product-card-rating"
+            title="Illustrative catalogue rating (${product.review_count} demo entries) — not verified customer reviews"
+            aria-label="Illustrative catalogue rating ${product.rating} out of 5, demo data"
+          >
+            ${icon('star', 13)} ${product.rating} <span class="rating-demo-tag">Demo</span>
           </span>
         </div>
 

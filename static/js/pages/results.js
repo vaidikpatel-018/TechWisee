@@ -103,8 +103,11 @@ export function renderResultsCards(res) {
                 <div>
                   <div class="rec-meta-row">
                     <span class="rec-brand">${escapeHtml(p.brand)} &middot; ${escapeHtml(catName)}</span>
-                    <span class="product-card-rating" title="Reference rating (${p.review_count} demo reviews)">
-                      ${icon('star', 13)} ${p.rating} (${p.review_count})
+                    <span
+                      class="product-card-rating"
+                      title="Illustrative catalogue rating (${p.review_count} demo entries) — not verified customer reviews"
+                    >
+                      ${icon('star', 13)} ${p.rating} <span class="rating-demo-tag">Demo (${p.review_count})</span>
                     </span>
                   </div>
                   <h2 class="rec-title">
@@ -316,7 +319,7 @@ export function renderResults() {
               <option value="best_match" ${store.sortBy === 'best_match' ? 'selected' : ''}>Best Match Score</option>
               <option value="price_asc" ${store.sortBy === 'price_asc' ? 'selected' : ''}>Price: Low to High</option>
               <option value="price_desc" ${store.sortBy === 'price_desc' ? 'selected' : ''}>Price: High to Low</option>
-              <option value="rating_desc" ${store.sortBy === 'rating_desc' ? 'selected' : ''}>Highest Demo Rating</option>
+              <option value="rating_desc" ${store.sortBy === 'rating_desc' ? 'selected' : ''}>Illustrative Catalogue Rating (Demo)</option>
             </select>
 
             <label style="font-size:13px; color:var(--ink-muted); margin-left:6px;" for="brand-select">Brand:</label>

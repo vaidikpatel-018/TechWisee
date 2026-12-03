@@ -1,7 +1,7 @@
 /**
- * Category-aware specification labeling, formatting, and grouping for TechWisee.
- * Preserves all original catalog values while replacing raw keys with clean,
- * human-readable labels organized into logical hardware groups.
+ * Category-aware specification labeling, formatting, grouping, and factual
+ * TechWisee Verdict synthesis. Preserves all original catalog values while
+ * ensuring sentinel placeholders are never exposed as real specifications.
  */
 
 const SPEC_LABELS = {
@@ -62,27 +62,27 @@ const SPEC_LABELS = {
   accessory_type: 'Accessory Type',
   platform: 'Platform Compatibility',
   special_feature: 'Standout Feature',
-  // Evaluation scores
-  cpu_score: 'Processor Rating',
-  gpu_score: 'Graphics Rating',
-  display_score: 'Display Rating',
-  portability_score: 'Portability Rating',
-  perf_score: 'Performance Rating',
-  camera_score: 'Camera Rating',
-  battery_score: 'Battery Rating',
-  contrast_score: 'Contrast Rating',
-  brightness_score: 'Brightness Rating',
+  // Internal evaluation scores (clearly distinguished from customer reviews)
+  cpu_score: 'Processor Score',
+  gpu_score: 'Graphics Score',
+  display_score: 'Display Score',
+  portability_score: 'Portability Score',
+  perf_score: 'Performance Score',
+  camera_score: 'Camera Score',
+  battery_score: 'Battery Score',
+  contrast_score: 'Contrast Score',
+  brightness_score: 'Brightness Score',
   motion_score: 'Motion Handling',
-  gaming_score: 'Gaming Rating',
+  gaming_score: 'Gaming Score',
   sharpness_score: 'Text Sharpness',
   ergonomics_score: 'Stand & Ergonomics',
-  sensor_score: 'Sensor Rating',
-  autofocus_score: 'Autofocus Rating',
-  video_score: 'Video Rating',
+  sensor_score: 'Sensor Score',
+  autofocus_score: 'Autofocus Score',
+  video_score: 'Video Score',
   sound_score: 'Sound Fidelity',
   anc_score: 'Noise Cancellation',
   mic_score: 'Mic & Call Clarity',
-  comfort_score: 'Comfort Rating',
+  comfort_score: 'Comfort Score',
   voice_clarity_score: 'Vocal Clarity',
   noise_rejection_score: 'Room Noise Rejection',
   build_score: 'Build Quality',
@@ -182,7 +182,22 @@ const CARD_HIGHLIGHT_KEYS = {
   gaming: ['accessory_type', 'platform', 'connectivity'],
 };
 
-export function humanizeSpecKey(key) {
+function isWiredOnlyHeadphone(allSpecs = {}) {
+  return Boolean(allSpecs.is_wired && !allSpecs.is_wireless);
+}
+
+function isAcPoweredSpeaker(allSpecs = {}) {
+  return Boolean(
+    allSpecs.speaker_type &&
+      !String(allSpecs.speaker_type).toLowerCase().includes('portable') &&
+      Number(allSpecs.battery_hours) === 0
+  );
+}
+
+export function humanizeSpecKey(key, allSpecs = {}) {
+  if (key === 'battery_hours' && isAcPoweredSpeaker(allSpecs)) {
+    return 'Power Source';
+  }
   if (SPEC_LABELS[key]) return SPEC_LABELS[key];
   return String(key)
     .split('_')
@@ -218,11 +233,14 @@ export function formatSpecValue(key, val, allSpecs = {}, compact = false) {
       return `${Number(val).toLocaleString('en-IN')} Hz`;
     case 'battery_hours': {
       const n = Number(val);
-      if (allSpecs.is_wired && !allSpecs.is_wireless && n === 99) {
-        return compact ? 'Wired' : 'No battery required (Wired · 99 ref)';
+      if (isWiredOnlyHeadphone(allSpecs) && n === 99) {
+        return 'Wired — no battery required';
       }
-      if (n === 0 && allSpecs.speaker_type) {
-        return compact ? 'AC Powered' : 'AC Powered (0 hrs battery)';
+      if (n === 0 && isAcPoweredSpeaker(allSpecs)) {
+        return compact ? 'AC powered' : 'AC powered — no internal battery';
+      }
+      if (n === 0) {
+        return 'No internal battery';
       }
       return compact ? `${val}h battery` : `${val} hrs`;
     }
@@ -234,8 +252,10 @@ export function formatSpecValue(key, val, allSpecs = {}, compact = false) {
       return `${Number(val).toLocaleString('en-IN')} g`;
     case 'audio_watts':
       return `${val} W`;
+    case 'hdmi_21_ports':
+      return Number(val) === 0 ? 'None' : String(val);
     case 'usbc_pd_watts':
-      return Number(val) > 0 ? `${val} W USB-C` : compact ? 'No USB-C PD' : 'None (0 W)';
+      return Number(val) > 0 ? `${val} W USB-C` : compact ? 'No USB-C PD' : 'Not supported';
     case 'color_gamut_pct':
       return `${val}% DCI-P3`;
     case 'brightness_nits':
@@ -243,7 +263,7 @@ export function formatSpecValue(key, val, allSpecs = {}, compact = false) {
     case 'megapixels':
       return `${val} MP`;
     case 'ibis_stops':
-      return Number(val) > 0 ? `${val} stops` : compact ? 'No IBIS' : 'None (0 stops)';
+      return Number(val) > 0 ? `${val} stops` : compact ? 'No IBIS' : 'Not equipped';
     case 'software_years':
       return `${val} years`;
     case 'sensor_dpi':
@@ -274,7 +294,7 @@ export function getCardSpecHighlights(product, limit = 3) {
     if (key === 'ram_gb') text = `${specs[key]} GB RAM`;
     if (key === 'storage_gb' && product.category === 'laptops') text = `${text} SSD`;
     if (key === 'polling_hz') text = `${Number(specs[key]).toLocaleString('en-IN')} Hz`;
-    highlights.push({ key, label: humanizeSpecKey(key), value: text });
+    highlights.push({ key, label: humanizeSpecKey(key, specs), value: text });
   }
   return highlights;
 }
@@ -296,11 +316,20 @@ export function getGroupedSpecifications(product) {
         usedKeys.add(key);
         items.push({
           key,
-          label: humanizeSpecKey(key),
+          label: humanizeSpecKey(key, specs),
           value: formatSpecValue(key, specs[key], specs, false),
           raw: specs[key],
         });
       }
+    }
+    if (keyGroupNeedsMicNote(cat, def.title, specs)) {
+      usedKeys.add('mic_score');
+      items.push({
+        key: 'mic_score',
+        label: 'Built-in Microphone',
+        value: 'None (wired audio only)',
+        raw: 0,
+      });
     }
     if (items.length > 0) {
       groups.push({ title: def.title, items });
@@ -309,11 +338,12 @@ export function getGroupedSpecifications(product) {
 
   const ratings = [];
   for (const key of scoreKeys) {
+    if (usedKeys.has(key)) continue;
     if (Object.prototype.hasOwnProperty.call(specs, key) && typeof specs[key] === 'number') {
       usedKeys.add(key);
       ratings.push({
         key,
-        label: humanizeSpecKey(key),
+        label: humanizeSpecKey(key, specs),
         score: specs[key],
         formatted: `${Number(specs[key]).toFixed(1)} / 10`,
         pct: Math.max(0, Math.min(100, Math.round((specs[key] / 10) * 100))),
@@ -328,7 +358,7 @@ export function getGroupedSpecifications(product) {
     if (key.endsWith('_score') && typeof val === 'number') {
       ratings.push({
         key,
-        label: humanizeSpecKey(key),
+        label: humanizeSpecKey(key, specs),
         score: val,
         formatted: `${Number(val).toFixed(1)} / 10`,
         pct: Math.max(0, Math.min(100, Math.round((val / 10) * 100))),
@@ -336,7 +366,7 @@ export function getGroupedSpecifications(product) {
     } else {
       leftover.push({
         key,
-        label: humanizeSpecKey(key),
+        label: humanizeSpecKey(key, specs),
         value: formatSpecValue(key, val, specs, false),
         raw: val,
       });
@@ -347,4 +377,224 @@ export function getGroupedSpecifications(product) {
   }
 
   return { groups, ratings };
+}
+
+function keyGroupNeedsMicNote(category, groupTitle, specs) {
+  return (
+    category === 'headphones' &&
+    groupTitle === 'Connectivity & Power' &&
+    isWiredOnlyHeadphone(specs) &&
+    Number(specs.mic_score) === 0
+  );
+}
+
+function lowerFirst(str) {
+  const s = String(str || '').trim();
+  if (!s) return '';
+  // Preserve leading acronyms or numbers like "16GB", "4K", "OLED", "USB-C", "IP67", "32-bit"
+  if (/^([A-Z0-9]{2,}|iOS|macOS|iPadOS)/.test(s)) return s;
+  return s.charAt(0).toLowerCase() + s.slice(1);
+}
+
+function joinClauses(parts) {
+  const clean = parts.map((p) => String(p || '').trim()).filter(Boolean);
+  if (clean.length === 0) return null;
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} and ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')}, and ${clean[clean.length - 1]}`;
+}
+
+function formatVerdictEvidence(items) {
+  const list = items.filter(Boolean);
+  if (!list.length) return '';
+  const joined = list.join(', ');
+  return /[()]/.test(joined) ? ` — ${joined}` : ` (${joined})`;
+}
+
+function synthesizeBestSuitedFor(product) {
+  const s = product.specs || {};
+  const cat = product.category;
+  const desc = String(product.description || '').trim();
+  const hl = Array.isArray(product.highlights) ? product.highlights : [];
+
+  if (!Object.keys(s).length && hl.length === 0) return null;
+
+  switch (cat) {
+    case 'laptops': {
+      const hasDedicatedRtx = /RTX/i.test(String(s.gpu_label || ''));
+      const roles = [];
+      if (s.is_quiet && Number(s.weight_kg) <= 1.35 && Number(s.battery_hours) >= 10) {
+        roles.push('unplugged travel, classes, and quiet library or office work');
+      } else if (hasDedicatedRtx && Number(s.weight_kg) <= 1.65) {
+        roles.push('portable 3D creation, video timelines, and compact gaming');
+      } else if (hasDedicatedRtx) {
+        roles.push('plugged-in AAA gaming, GPU-accelerated rendering, and heavy compute');
+      } else if (s.is_upgradeable) {
+        roles.push('repairable, upgrade-friendly coding and Linux/workstation setups');
+      } else if (Number(s.screen_in) >= 15 && s.is_oled_or_wide_gamut) {
+        roles.push('multi-window productivity and color-sensitive creative timelines');
+      } else {
+        roles.push('everyday productivity, study, and steady multitasking');
+      }
+      const evidence = [
+        s.cpu_label,
+        s.ram_gb ? `${s.ram_gb} GB RAM` : null,
+        hasDedicatedRtx ? s.gpu_label : null,
+        s.battery_hours ? `${s.battery_hours} hrs rated battery` : null,
+        s.weight_kg ? `${s.weight_kg} kg` : null,
+      ].filter(Boolean);
+      return `${roles[0].charAt(0).toUpperCase() + roles[0].slice(1)}${formatVerdictEvidence(evidence.slice(0, 4))}.`;
+    }
+
+    case 'smartphones': {
+      const traits = [];
+      if (s.has_telephoto) traits.push('versatile zoom photography');
+      if (Number(s.battery_mah) >= 5000) traits.push(`multi-day endurance (${Number(s.battery_mah).toLocaleString('en-IN')} mAh)`);
+      if (Number(s.screen_in) <= 6.36) traits.push(`one-handed compact carry (${s.screen_in}")`);
+      if (Number(s.software_years) >= 6) traits.push(`${s.software_years}-year OS longevity`);
+      if (traits.length === 0 && s.chipset) traits.push(`everyday Android/mobile performance (${s.chipset})`);
+      const specAnchor = [s.chipset, s.camera_label].filter(Boolean).join(' · ');
+      return `${joinClauses(traits.slice(0, 3)).replace(/^./, (c) => c.toUpperCase())}${specAnchor ? ` — backed by ${specAnchor}` : ''}.`;
+    }
+
+    case 'televisions': {
+      const isOled = /OLED/i.test(String(s.panel_type || ''));
+      const gamingReady = Number(s.refresh_hz) >= 120 && Number(s.hdmi_21_ports) >= 2;
+      const roomRole = isOled
+        ? 'dim-room cinema and high-contrast HDR viewing'
+        : Number(s.brightness_score) >= 8.5
+          ? 'bright living rooms and daytime sports'
+          : 'everyday 4K streaming in bedrooms or apartments';
+      const extras = [];
+      if (gamingReady) extras.push(`120Hz+ console/PC gaming (${s.hdmi_21_ports} HDMI 2.1 ports)`);
+      const details = [`${s.size_in}" ${s.panel_type}`, `${s.refresh_hz} Hz`, s.hdr_label].filter(Boolean);
+      return `${roomRole.charAt(0).toUpperCase() + roomRole.slice(1)}${extras.length ? ` alongside ${extras[0]}` : ''}${formatVerdictEvidence(details)}.`;
+    }
+
+    case 'monitors': {
+      const roles = [];
+      if (Number(s.usbc_pd_watts) >= 65) roles.push(`single-cable laptop docking (${s.usbc_pd_watts} W USB-C PD)`);
+      if (Number(s.refresh_hz) >= 144) roles.push(`high-refresh gaming (${s.refresh_hz} Hz)`);
+      if (Number(s.size_in) >= 34) roles.push('side-by-side ultrawide multitasking');
+      if (Number(s.color_gamut_pct) >= 95 && Number(s.sharpness_score) >= 9) {
+        roles.push(`sharp text clarity and wide-gamut design (${s.color_gamut_pct}% DCI-P3)`);
+      }
+      if (roles.length === 0) roles.push('everyday office and desk ergonomics');
+      return `${joinClauses(roles.slice(0, 2)).replace(/^./, (c) => c.toUpperCase())} on a ${s.size_in}" ${s.resolution_label} ${s.panel_type} panel.`;
+    }
+
+    case 'cameras': {
+      const hybrid = Number(s.video_score) >= 8.5 && Number(s.sensor_score) >= 8.0;
+      const role = hybrid
+        ? 'hybrid stills and creator video workflows'
+        : Number(s.video_score) >= 8.5
+          ? 'dedicated video production and vlogging'
+          : 'focused photography and stills';
+      const specsList = [
+        s.sensor_format,
+        s.video_label,
+        Number(s.ibis_stops) > 0 ? `${s.ibis_stops}-stop IBIS` : null,
+        s.weight_g ? `${s.weight_g} g body` : null,
+      ].filter(Boolean);
+      return `${role.charAt(0).toUpperCase() + role.slice(1)}${formatVerdictEvidence(specsList)}.`;
+    }
+
+    case 'headphones': {
+      if (isWiredOnlyHeadphone(s)) {
+        return `Studio tracking, mixing, and zero-latency wired listening${formatVerdictEvidence([s.form_factor, s.sound_profile ? `${s.sound_profile} tuning` : null])}.`;
+      }
+      const traits = [];
+      if (Number(s.anc_score) >= 9.0) traits.push('flights, commutes, and noise-heavy offices');
+      else if (Number(s.mic_score) >= 8.5) traits.push('frequent voice calls and hybrid work');
+      else traits.push('everyday wireless listening');
+      if (Number(s.battery_hours) >= 40) traits.push(`multi-week travel (${s.battery_hours} hrs rated battery)`);
+      return `${joinClauses(traits).replace(/^./, (c) => c.toUpperCase())} with ${s.form_factor} design and ${s.sound_profile} tuning — ${s.connectivity}.`;
+    }
+
+    case 'microphones': {
+      const isDynamic = /Dynamic/i.test(String(s.capsule_type || ''));
+      const roomFit = isDynamic
+        ? 'untreated or noisier desks needing keyboard and fan rejection'
+        : 'quieter spaces capturing detailed vocals or acoustic nuance';
+      const routing = [s.connection_type, s.polar_pattern, s.sample_rate];
+      return `${roomFit.charAt(0).toUpperCase() + roomFit.slice(1)}${formatVerdictEvidence(routing)}.`;
+    }
+
+    case 'keyboards': {
+      const fastGaming = /Magnetic|Optical/i.test(String(s.switch_type || ''));
+      const focus = fastGaming
+        ? 'competitive gaming requiring rapid-trigger actuation'
+        : Number(s.portability_score) >= 8.5
+          ? 'portable multi-device typing and clean wireless desks'
+          : 'long programming and typing sessions';
+      return `${focus.charAt(0).toUpperCase() + focus.slice(1)}${formatVerdictEvidence([s.layout, s.switch_type, s.connectivity])}.`;
+    }
+
+    case 'mice': {
+      const esports = Number(s.weight_g) <= 70 && Number(s.polling_hz) >= 1000;
+      const focus = esports
+        ? 'fast FPS flicks and lightweight wireless agility'
+        : /Vertical|Sculpted/i.test(String(s.shape_style || ''))
+          ? 'all-day office ergonomics and comfortable wrist posture'
+          : 'general desk work and casual wireless play';
+      return `${focus.charAt(0).toUpperCase() + focus.slice(1)}${formatVerdictEvidence([`${s.weight_g} g`, s.shape_style, `${Number(s.polling_hz).toLocaleString('en-IN')} Hz`, s.connectivity])}.`;
+    }
+
+    case 'speakers': {
+      const type = String(s.speaker_type || '');
+      const focus = /Studio/i.test(type)
+        ? 'near-field desk monitoring, mixing, and audio production'
+        : /Portable/i.test(type)
+          ? `outdoor and grab-and-go listening (${s.battery_hours} hrs rated battery)`
+          : 'living room or desktop listening with AC-powered output';
+      return `${focus.charAt(0).toUpperCase() + focus.slice(1)}${formatVerdictEvidence([type, `${s.watts_rms} W RMS`, s.connectivity])}.`;
+    }
+
+    case 'tablets': {
+      const traits = [];
+      if (Number(s.weight_g) <= 350) traits.push(`jacket-pocket reading and travel (${s.weight_g} g)`);
+      else if (Number(s.screen_in) >= 12) traits.push(`spacious split-screen PDFs and laptop-alternative work (${s.screen_in}")`);
+      else traits.push(`note-taking, streaming, and everyday portability (${s.screen_in}")`);
+      if (s.stylus_support) traits.push(s.stylus_support);
+      return `${traits[0].charAt(0).toUpperCase() + traits[0].slice(1)} powered by ${s.chipset} with ${s.stylus_support || 'touch input'}.`;
+    }
+
+    case 'gaming': {
+      return `${s.platform} setups seeking a ${s.accessory_type} with ${s.special_feature} — ${s.connectivity}.`;
+    }
+
+    default:
+      return hl.length > 0 ? hl[0] : desc || null;
+  }
+}
+
+function synthesizeThinkTwiceIf(product) {
+  const s = product.specs || {};
+  const caveats = Array.isArray(product.caveats) ? product.caveats.filter(Boolean) : [];
+  if (caveats.length === 0) return null;
+
+  // Build concise, factual limitation summary strictly from verified caveats
+  const clauses = caveats.slice(0, 2).map((c) => lowerFirst(String(c).replace(/\.$/, '')));
+  if (clauses.length === 0) return null;
+
+  // Add concrete spec note only when directly factual and not already stated in caveats
+  const combinedText = clauses.join(' ').toLowerCase();
+  if (product.category === 'laptops' && s.is_upgradeable === false && !combinedText.includes('upgrade') && !combinedText.includes('soldered')) {
+    clauses.push('RAM and internal storage are non-upgradeable');
+  } else if (product.category === 'monitors' && Number(s.usbc_pd_watts) === 0 && !combinedText.includes('usb-c')) {
+    clauses.push('single-cable USB-C laptop charging is not supported');
+  } else if (product.category === 'cameras' && Number(s.ibis_stops) === 0 && !combinedText.includes('ibis') && !combinedText.includes('stabiliz')) {
+    clauses.push('there is no in-body image stabilization');
+  }
+
+  const joined = joinClauses(clauses.slice(0, 3));
+  return joined ? `${joined.charAt(0).toUpperCase() + joined.slice(1)}.` : null;
+}
+
+export function buildTechWiseeVerdict(product) {
+  if (!product) return { bestSuitedFor: null, thinkTwiceIf: null };
+  return {
+    bestSuitedFor: synthesizeBestSuitedFor(product),
+    thinkTwiceIf: synthesizeThinkTwiceIf(product),
+  };
 }

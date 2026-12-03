@@ -1010,7 +1010,8 @@ select:focus-visible,
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
 .product-card-kicker {
@@ -1022,6 +1023,9 @@ select:focus-visible,
 .product-card-rating {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  flex-shrink: 0;
   gap: 4px;
   font-size: 12.5px;
   font-weight: 600;
@@ -1031,6 +1035,26 @@ select:focus-visible,
 
 .product-card-rating .tw-icon {
   color: var(--amber);
+}
+
+.rating-demo-tag {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 6px;
+  line-height: 1.35;
+  margin-left: 2px;
+}
+
+.badge .rating-demo-tag {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .product-card-title {
@@ -2702,6 +2726,15 @@ select:focus-visible,
   animation: fadeSlideIn 0.18s var(--ease);
 }
 
+.modal-card:focus {
+  outline: none;
+}
+
+.modal-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), var(--shadow-lg);
+}
+
 .modal-card.pd-modal {
   max-width: 920px;
   padding: 24px 32px 32px;
@@ -2734,8 +2767,10 @@ select:focus-visible,
 .pd-rating-inline {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 9px;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  max-width: 100%;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
@@ -2743,6 +2778,19 @@ select:focus-visible,
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.pd-rating-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pd-rating-disclosure {
+  font-weight: 500;
+  color: var(--ink-muted);
 }
 
 .pd-rating-inline .tw-icon {
@@ -3157,6 +3205,62 @@ select:focus-visible,
   margin-top: 3px;
 }
 
+/* TechWisee Verdict Section */
+.pd-verdict-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 18px 22px;
+}
+
+.pd-verdict-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.pd-verdict-grid.single-col {
+  grid-template-columns: 1fr;
+}
+
+.pd-verdict-col.suited {
+  padding-right: 16px;
+  border-right: 1px solid var(--border);
+}
+
+.pd-verdict-grid.single-col .pd-verdict-col.suited {
+  padding-right: 0;
+  border-right: none;
+}
+
+.pd-verdict-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 7px;
+  color: var(--ink);
+}
+
+.pd-verdict-col.suited .pd-verdict-label .tw-icon {
+  color: var(--emerald);
+}
+
+.pd-verdict-col.caution .pd-verdict-label .tw-icon {
+  color: var(--amber);
+}
+
+.pd-verdict-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.56;
+  color: var(--ink-secondary);
+}
+
 /* Best Time to Buy Section */
 .timing-header {
   display: flex;
@@ -3489,6 +3593,7 @@ select:focus-visible,
   .pd-spec-groups,
   .pd-ratings-grid,
   .pd-tradeoffs,
+  .pd-verdict-grid,
   .account-lists-grid {
     grid-template-columns: 1fr;
   }
@@ -3498,6 +3603,23 @@ select:focus-visible,
     padding-bottom: 16px;
     border-right: none;
     border-bottom: 1px solid var(--border);
+  }
+
+  .pd-verdict-col.suited {
+    padding-right: 0;
+    padding-bottom: 14px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pd-verdict-grid.single-col .pd-verdict-col.suited {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+
+  .pd-rating-inline {
+    border-radius: 10px;
+    padding: 4px 9px;
   }
 
   .pd-spec-group:nth-child(3):last-child .pd-spec-list {
