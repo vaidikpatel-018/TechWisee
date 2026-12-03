@@ -50,7 +50,7 @@ export function renderCategories() {
           ${pills
             .map(
               (p) => `
-              <button class="pill-btn ${activeGroup === p.id ? 'active' : ''}" data-action="filter-cat-group" data-group="${p.id}">
+              <button type="button" class="pill-btn ${activeGroup === p.id ? 'active' : ''}" data-action="filter-cat-group" data-group="${p.id}">
                 ${escapeHtml(p.label)}
               </button>
             `
@@ -73,20 +73,20 @@ export function renderCategories() {
           ${filtered
             .map(
               (cat) => `
-              <button class="cat-tile" data-action="start-category" data-category="${escapeHtml(cat.id)}">
+              <button type="button" class="cat-tile" data-action="start-category" data-category="${escapeHtml(cat.id)}">
                 <div class="cat-tile-media">
                   <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
                 </div>
                 <div class="cat-tile-body">
                   <div class="cat-tile-top">
                     <span class="cat-tile-name">${escapeHtml(cat.name)}</span>
-                    ${icon(cat.icon, 18)}
+                    <span style="color:var(--ink-muted);">${icon(cat.icon, 18)}</span>
                   </div>
-                  <div style="font-size:12.5px; font-weight:600; color:var(--accent);">${escapeHtml(cat.tagline)}</div>
+                  <div style="font-size:13px; font-weight:600; color:var(--accent);">${escapeHtml(cat.tagline)}</div>
                   <span class="cat-tile-tagline">${escapeHtml(cat.description)}</span>
                   <div class="cat-tile-meta">
-                    <span>${cat.question_count} questions · ~60s</span>
-                    <span>Start Consult &rarr;</span>
+                    <span>${cat.question_count} questions &middot; ~60s</span>
+                    <span class="cat-editorial-go">Start Consult ${icon('arrow-right', 13)}</span>
                   </div>
                 </div>
               </button>

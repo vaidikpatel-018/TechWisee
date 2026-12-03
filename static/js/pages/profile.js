@@ -18,7 +18,7 @@ export function renderProfile() {
   return `
     <section class="profile-shell">
       <div class="consult-topbar" style="margin-bottom:20px;">
-        <button class="btn btn-ghost btn-sm" data-action="edit-answers">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="edit-answers">
           ${icon('arrow-left', 15)} Back to Questionnaire
         </button>
         <span class="eyebrow"><span class="dot"></span> Step 02 · Confirm Your Tech Profile</span>
@@ -36,10 +36,10 @@ export function renderProfile() {
         </div>
 
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
-          <button class="btn btn-secondary" data-action="edit-answers">
+          <button type="button" class="btn btn-secondary" data-action="edit-answers">
             ${icon('edit-3', 16)} Edit Preferences
           </button>
-          <button class="btn btn-accent btn-lg" data-action="generate-recommendations">
+          <button type="button" class="btn btn-accent btn-lg" data-action="generate-recommendations">
             Generate Recommendations ${icon('arrow-right', 18)}
           </button>
         </div>

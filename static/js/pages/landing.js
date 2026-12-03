@@ -1,3 +1,4 @@
+import { getCategoryDisplayName, renderProductCard } from '../components/product_card.js';
 import { icon } from '../icons.js';
 import { escapeHtml, formatINR, store } from '../state.js';
 
@@ -79,62 +80,14 @@ export function renderDiscoveryCards() {
   return `
     <div class="discoveries-grid">
       ${items
-        .map((entry) => {
-          const p = entry.product;
-          const isCompared = store.compareIds.includes(p.id);
-          return `
-            <article class="disc-card">
-              <div class="disc-media" data-action="open-product" data-id="${escapeHtml(p.id)}" role="button" tabindex="0">
-                <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" loading="lazy" />
-                <span class="disc-badge">${escapeHtml(entry.badge)}</span>
-              </div>
-              <div class="disc-body">
-                <div class="disc-meta-row">
-                  <span class="mono" style="text-transform:uppercase;">${escapeHtml(p.brand)} · ${escapeHtml(p.category)}</span>
-                  <span class="mono" style="display:inline-flex; align-items:center; gap:4px; color:var(--ink-secondary);">
-                    ${icon('star', 12)} ${p.rating}
-                  </span>
-                </div>
-                <h3 class="disc-title">
-                  <button type="button" class="disc-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
-                    ${escapeHtml(p.full_name)}
-                  </button>
-                </h3>
-                <p class="disc-reason">${escapeHtml(entry.reason)}</p>
-
-                <div class="disc-footer">
-                  <div>
-                    <div class="disc-price">${formatINR(p.price)}</div>
-                    ${
-                      entry.has_price_radar && entry.radar_lowest_price
-                        ? `<div class="disc-radar-hint">
-                            ${icon('trending-down', 12)} Radar from ${formatINR(entry.radar_lowest_price)}
-                          </div>`
-                        : `<div class="mono" style="font-size:11px; color:var(--ink-muted);">Reference price (Demo)</div>`
-                    }
-                  </div>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <button
-                      type="button"
-                      class="icon-btn"
-                      style="width:32px; height:32px;"
-                      data-action="toggle-compare"
-                      data-id="${escapeHtml(p.id)}"
-                      data-category="${escapeHtml(p.category)}"
-                      title="${isCompared ? 'Remove from compare' : 'Add to compare'}"
-                      aria-label="${isCompared ? 'Remove from compare' : 'Add to compare'}"
-                    >
-                      ${icon('git-compare', 14)}
-                    </button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">
-                      Details
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </article>
-          `;
-        })
+        .map((entry) =>
+          renderProductCard(entry.product, {
+            badge: entry.badge,
+            summaryText: entry.reason,
+            hasPriceRadar: entry.has_price_radar,
+            radarLowestPrice: entry.radar_lowest_price,
+          })
+        )
         .join('')}
     </div>
   `;
@@ -158,13 +111,14 @@ function renderRadarPreviewCards() {
   return items
     .map(({ product, radar }) => {
       const lowest = radar.lowest_offer;
+      const categoryName = getCategoryDisplayName(product.category);
       return `
         <div class="radar-mini-card" data-action="open-product" data-id="${escapeHtml(product.id)}" role="button" tabindex="0">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+          <div class="radar-mini-head">
             <div>
-              <div class="mono" style="font-size:11px; color:var(--ink-muted); text-transform:uppercase;">${escapeHtml(product.brand)} · ${radar.retailer_count} retailers</div>
-              <div style="font-family:var(--font-display); font-weight:700; font-size:16px; margin-top:2px;">${escapeHtml(product.full_name)}</div>
-              <div style="font-size:12px; color:var(--ink-secondary); margin-top:3px;">${escapeHtml(radar.variant_label || '')}</div>
+              <div class="product-card-kicker">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)} &middot; ${radar.retailer_count} retailers</div>
+              <div class="radar-mini-title">${escapeHtml(product.full_name)}</div>
+              <div class="radar-mini-variant">${escapeHtml(radar.variant_label || '')}</div>
             </div>
             ${
               radar.potential_savings > 0
@@ -179,7 +133,7 @@ function renderRadarPreviewCards() {
                 (o) => `
                 <div class="radar-mini-row ${o.is_lowest ? 'best' : ''}">
                   <span>${escapeHtml(o.retailer)}</span>
-                  <span class="mono" style="font-weight:600;">${formatINR(o.price)}</span>
+                  <span class="radar-mini-price">${formatINR(o.price)}</span>
                 </div>
               `
               )
@@ -187,7 +141,7 @@ function renderRadarPreviewCards() {
           </div>
           ${
             lowest
-              ? `<div class="mono" style="font-size:11px; color:var(--emerald); margin-top:8px;">Lowest demo offer: ${escapeHtml(lowest.retailer)} (${escapeHtml(lowest.availability)})</div>`
+              ? `<div class="radar-mini-lowest">Lowest demo offer: ${escapeHtml(lowest.retailer)} (${escapeHtml(lowest.availability)})</div>`
               : ''
           }
         </div>
@@ -222,12 +176,12 @@ export function renderLanding() {
       <div class="container hero-center-wrap">
         <div class="hero-center-box">
           <div class="hero-masthead">
-            <span class="eyebrow"><span class="dot"></span> TechWisee · Electronics Discovery &amp; Price Intelligence</span>
+            <span class="eyebrow"><span class="dot"></span> TechWisee &middot; Electronics Discovery &amp; Price Intelligence</span>
           </div>
 
           <h1 class="hero-headline">Find the tech that fits your life.</h1>
           <p class="hero-lead">
-            Explore electronics, compare prices and discover products that actually match your needs.
+            Explore electronics, compare cross-retailer prices, and discover hardware tailored to how you actually work, create, and play.
           </p>
 
           <form class="hero-search-form" data-action="hero-search-submit" role="search" aria-label="Search electronics">
@@ -236,19 +190,20 @@ export function renderLanding() {
               id="hero-search-input"
               type="search"
               class="hero-search-input"
-              placeholder="Search laptops, iPhone 16 Pro, OLED TV, RTX 4070, Sony XM5..."
+              placeholder="Search laptops, iPhone 16 Pro, OLED TV, RTX 4070..."
               value="${escapeHtml(store.heroSearchQuery)}"
               data-action="hero-search-input"
               autocomplete="off"
               aria-label="Search electronics by name, brand, model, or spec"
             />
             <button type="submit" class="btn btn-accent hero-search-btn">
-              Search ${icon('arrow-right', 16)}
+              <span>Search</span>
+              ${icon('arrow-right', 16)}
             </button>
           </form>
 
           <div class="hero-suggestions" aria-label="Suggested searches">
-            <span class="mono" style="font-size:11px; color:var(--ink-muted);">Popular:</span>
+            <span class="hero-suggest-label">Popular:</span>
             ${SUGGESTED_SEARCHES.map(
               (term) => `
               <button
@@ -322,7 +277,7 @@ export function renderLanding() {
             <span class="eyebrow"><span class="dot"></span> All ${store.categories.length} Categories</span>
             <h2 class="section-title">Explore Categories</h2>
           </div>
-          <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
             <p class="section-desc">Browse every hardware category—each backed by tailored specs, comparisons, and adaptive guidance.</p>
             <button type="button" class="btn btn-secondary" data-action="go-categories">
               Open Directory ${icon('chevron-right', 16)}
@@ -355,7 +310,7 @@ export function renderLanding() {
                   <div class="cat-editorial-tagline">${escapeHtml(cat.tagline)}</div>
                   <div class="cat-editorial-meta">
                     <span>${cat.question_count} guided steps</span>
-                    <span class="cat-editorial-go">Explore &rarr;</span>
+                    <span class="cat-editorial-go">Explore ${icon('arrow-right', 13)}</span>
                   </div>
                 </div>
               </button>
@@ -374,11 +329,12 @@ export function renderLanding() {
             <span class="eyebrow"><span class="dot"></span> Optional Guided Consultation</span>
             <h2 class="section-title" style="margin-top:10px;">Not sure what to buy?</h2>
             <p class="match-banner-text">
-              Tell us what you need, and we'll help you find electronics that fit your budget and preferences.
+              Tell us what you need, and we'll help you find electronics that fit your budget and preferences—without upsells or hidden bias.
             </p>
-            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:22px;">
+            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:24px;">
               <button type="button" class="btn btn-accent btn-lg" data-action="go-match">
-                Find My Match ${icon('arrow-right', 18)}
+                <span>Find My Match</span>
+                ${icon('arrow-right', 18)}
               </button>
               <button type="button" class="btn btn-secondary btn-lg" data-action="go-compare">
                 ${icon('git-compare', 16)} Compare Two Models
@@ -393,7 +349,7 @@ export function renderLanding() {
             </div>
             <div class="pipe-row">
               <span><strong>02.</strong> Lock mandatory rules like max budget or min RAM</span>
-              <span class="pipe-tag">Pandas Filter</span>
+              <span class="pipe-tag">Strict Filter</span>
             </div>
             <div class="pipe-row">
               <span><strong>03.</strong> Inspect ranked fit scores, pros, and trade-offs</span>
@@ -422,7 +378,7 @@ export function renderLanding() {
           </div>
 
           <div class="radar-intro-footer">
-            <div style="font-size:13px; color:var(--ink-secondary);">
+            <div style="font-size:13.5px; color:var(--ink-secondary); max-width:620px;">
               <strong>Transparency:</strong> Price Radar currently uses clearly labelled illustrative demonstration listings—no live retail scraping is claimed.
             </div>
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
@@ -452,39 +408,39 @@ export function renderLanding() {
 
         <div class="timing-preview-grid">
           <div class="timing-preview-card" data-action="open-product" data-id="lap-air-m3-13" role="button" tabindex="0">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span class="mono" style="font-size:11px; color:var(--ink-muted);">PRODUCT HISTORY</span>
+            <div class="timing-preview-top">
+              <span class="timing-preview-kicker">Product History</span>
               <span class="action-badge action-buy">BUY NOW / WAIT</span>
             </div>
             <h3>Recorded Price Curve Analysis</h3>
             <p>
               When 6+ months of reference price points exist, TechWisee compares today's price to the recorded low, average, and seasonal peaks.
             </p>
-            <span class="cat-editorial-go">Inspect MacBook Air 13 timing &rarr;</span>
+            <span class="cat-editorial-go">Inspect MacBook Air 13 timing ${icon('arrow-right', 13)}</span>
           </div>
 
           <div class="timing-preview-card" data-action="open-product" data-id="tv-lg-c4-55" role="button" tabindex="0">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span class="mono" style="font-size:11px; color:var(--ink-muted);">SEASONAL PATTERNS</span>
+            <div class="timing-preview-top">
+              <span class="timing-preview-kicker">Seasonal Patterns</span>
               <span class="action-badge action-monitor">MONITOR</span>
             </div>
             <h3>Category Buying Windows</h3>
             <p>
               Separates category-level Indian sale cycles (mid-year tech sales, festive Q4 events) from product-specific history—never claiming guaranteed future discounts.
             </p>
-            <span class="cat-editorial-go">Inspect LG OLED C4 timing &rarr;</span>
+            <span class="cat-editorial-go">Inspect LG OLED C4 timing ${icon('arrow-right', 13)}</span>
           </div>
 
           <div class="timing-preview-card" data-action="open-product" data-id="kb-keychron-q1-max" role="button" tabindex="0">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span class="mono" style="font-size:11px; color:var(--ink-muted);">HONEST COVERAGE</span>
+            <div class="timing-preview-top">
+              <span class="timing-preview-kicker">Honest Coverage</span>
               <span class="confidence-pill">Confidence: Low</span>
             </div>
             <h3>Zero Fabricated Predictions</h3>
             <p>
               If sufficient product history isn't available yet, TechWisee states <em>"Not enough price history to predict yet."</em> rather than inventing fake trends.
             </p>
-            <span class="cat-editorial-go">See example on Keychron Q1 Max &rarr;</span>
+            <span class="cat-editorial-go">See example on Keychron Q1 Max ${icon('arrow-right', 13)}</span>
           </div>
         </div>
       </div>

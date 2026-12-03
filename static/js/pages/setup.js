@@ -24,7 +24,7 @@ function renderSplitsHtml() {
           ${icon(s.icon, 17)}
           <span><strong>${s.name}</strong> <span style="color:var(--ink-muted); font-size:12.5px;">· ${s.note}</span></span>
         </span>
-        <span class="mono" style="font-weight:600;">~${formatINR(alloc)} (${Math.round(s.pct * 100)}%)</span>
+        <span style="font-family:var(--font-display); font-variant-numeric:tabular-nums; font-weight:700;">~${formatINR(alloc)} (${Math.round(s.pct * 100)}%)</span>
       </div>
     `;
   }).join('');

@@ -1,5 +1,6 @@
+import { renderProductCard } from '../components/product_card.js';
 import { icon } from '../icons.js';
-import { escapeHtml, formatINR, store } from '../state.js';
+import { escapeHtml, store } from '../state.js';
 
 const TIER_LABELS = {
   exact: 'Exact Match',
@@ -7,62 +8,18 @@ const TIER_LABELS = {
   exact_category: 'Category Match',
   spec_match: 'Spec Match',
   partial: 'Partial Match',
-  fuzzy: 'Spelling / Close Match',
+  fuzzy: 'Close Match',
   popular: 'Popular Pick',
 };
 
 function renderSearchProductCard(p, showTier = true) {
-  const isCompared = store.compareIds.includes(p.id);
-  const tierLabel = TIER_LABELS[p.match_tier] || 'Match';
-  return `
-    <article class="disc-card">
-      <div class="disc-media" data-action="open-product" data-id="${escapeHtml(p.id)}" role="button" tabindex="0">
-        <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" loading="lazy" />
-        ${showTier ? `<span class="disc-badge">${escapeHtml(tierLabel)}</span>` : ''}
-      </div>
-      <div class="disc-body">
-        <div class="disc-meta-row">
-          <span class="mono" style="text-transform:uppercase;">${escapeHtml(p.brand)} · ${escapeHtml(p.category)}</span>
-          <span class="mono" style="display:inline-flex; align-items:center; gap:4px; color:var(--ink-secondary);">
-            ${icon('star', 12)} ${p.rating}
-          </span>
-        </div>
-        <h3 class="disc-title">
-          <button type="button" class="disc-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
-            ${escapeHtml(p.full_name)}
-          </button>
-        </h3>
-        <p class="disc-reason">${escapeHtml(p.description)}</p>
-        <div class="disc-footer">
-          <div>
-            <div class="disc-price">${formatINR(p.price)}</div>
-            ${
-              p.has_price_radar && p.radar_lowest_price
-                ? `<div class="disc-radar-hint">${icon('trending-down', 12)} Radar from ${formatINR(p.radar_lowest_price)}</div>`
-                : `<div class="mono" style="font-size:11px; color:var(--ink-muted);">Reference price (Demo)</div>`
-            }
-          </div>
-          <div style="display:flex; gap:6px; align-items:center;">
-            <button
-              type="button"
-              class="icon-btn"
-              style="width:32px; height:32px;"
-              data-action="toggle-compare"
-              data-id="${escapeHtml(p.id)}"
-              data-category="${escapeHtml(p.category)}"
-              title="${isCompared ? 'Remove from compare' : 'Add to compare'}"
-              aria-label="${isCompared ? 'Remove from compare' : 'Add to compare'}"
-            >
-              ${icon('git-compare', 14)}
-            </button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">
-              Details
-            </button>
-          </div>
-        </div>
-      </div>
-    </article>
-  `;
+  const tierLabel = showTier ? TIER_LABELS[p.match_tier] || 'Match' : '';
+  return renderProductCard(p, {
+    badge: tierLabel,
+    summaryText: p.description,
+    hasPriceRadar: p.has_price_radar,
+    radarLowestPrice: p.radar_lowest_price,
+  });
 }
 
 export function renderSearchPage() {
@@ -134,7 +91,7 @@ export function renderSearchPage() {
       </div>
     </section>
 
-    <section style="padding-bottom:76px;">
+    <section style="padding-bottom:84px;">
       <div class="container">
         ${
           data?.did_you_mean && q
@@ -158,12 +115,12 @@ export function renderSearchPage() {
           `
             : exact.length === 0
               ? `
-            <div class="profile-card" style="padding:36px; text-align:center; margin-bottom:24px;">
+            <div class="profile-card" style="padding:36px; text-align:center; margin-bottom:28px;">
               <h2 style="font-family:var(--font-display); margin:0 0 8px;">No matching electronics found for "${escapeHtml(q)}"</h2>
               <p style="color:var(--ink-secondary); max-width:560px; margin:0 auto 18px;">
                 Check spelling, try a shorter model token (like <code>XM5</code>, <code>M3</code>, or <code>RTX 4070</code>), or jump into one of these popular searches:
               </p>
-              <div class="hero-suggestions" style="justify-content:center;">
+              <div class="hero-suggestions" style="justify-content:center; margin-bottom:0;">
                 ${suggestions
                   .map(
                     (s) => `
@@ -177,12 +134,16 @@ export function renderSearchPage() {
             </div>
           `
               : `
-            <div style="margin-bottom:40px;">
+            <div class="search-tier-section">
               <div class="search-section-head">
-                <h2 style="font-family:var(--font-display); font-size:21px; margin:0;">
-                  ${q ? `Direct &amp; Exact Matches (${exact.length})` : 'Popular Catalog Electronics'}
-                </h2>
-                <span class="mono" style="font-size:12px; color:var(--ink-muted);">Exact matches ranked first</span>
+                <div>
+                  <span class="search-tier-kicker">${q ? 'Primary Results' : 'Catalog Overview'}</span>
+                  <h2 class="search-tier-title">
+                    ${q ? 'Direct &amp; Exact Matches' : 'Popular Catalog Electronics'}
+                    <span class="search-tier-count">${exact.length}</span>
+                  </h2>
+                </div>
+                <span class="search-tier-note">${q ? 'Exact model, brand, and spec matches ranked first' : 'Sorted by reference rating and popularity'}</span>
               </div>
               <div class="discoveries-grid">
                 ${exact.map((p) => renderSearchProductCard(p, Boolean(q))).join('')}
@@ -194,12 +155,16 @@ export function renderSearchPage() {
         ${
           !searchErr && similar.length > 0
             ? `
-            <div style="margin-bottom:40px;">
+            <div class="search-tier-section">
               <div class="search-section-head">
-                <h2 style="font-family:var(--font-display); font-size:20px; margin:0;">
-                  Similar Products in ${escapeHtml(primaryCatName)}
-                </h2>
-                <span class="mono" style="font-size:12px; color:var(--ink-muted);">Comparable price &amp; quality tier</span>
+                <div>
+                  <span class="search-tier-kicker">Peer Comparison</span>
+                  <h2 class="search-tier-title">
+                    Similar Products in ${escapeHtml(primaryCatName)}
+                    <span class="search-tier-count">${similar.length}</span>
+                  </h2>
+                </div>
+                <span class="search-tier-note">Comparable price bracket &amp; quality tier</span>
               </div>
               <div class="discoveries-grid">
                 ${similar.map((p) => renderSearchProductCard(p, false)).join('')}
@@ -210,14 +175,18 @@ export function renderSearchPage() {
         }
 
         ${
-          alternatives.length > 0
+          !searchErr && alternatives.length > 0
             ? `
-            <div style="margin-bottom:40px;">
+            <div class="search-tier-section">
               <div class="search-section-head">
-                <h2 style="font-family:var(--font-display); font-size:20px; margin:0;">
-                  Alternatives from Other Brands
-                </h2>
-                <span class="mono" style="font-size:12px; color:var(--ink-muted);">Cross-brand options worth comparing</span>
+                <div>
+                  <span class="search-tier-kicker">Cross-Brand Discovery</span>
+                  <h2 class="search-tier-title">
+                    Alternatives from Other Brands
+                    <span class="search-tier-count">${alternatives.length}</span>
+                  </h2>
+                </div>
+                <span class="search-tier-note">Competing brands worth comparing side-by-side</span>
               </div>
               <div class="discoveries-grid">
                 ${alternatives.map((p) => renderSearchProductCard(p, false)).join('')}
@@ -230,7 +199,7 @@ export function renderSearchPage() {
         ${
           prompt
             ? `
-            <div class="match-banner" style="padding:28px 32px;">
+            <div class="match-banner" style="padding:28px 32px; margin-top:16px;">
               <div>
                 <span class="eyebrow"><span class="dot"></span> Optional Personalization</span>
                 <h3 style="font-family:var(--font-display); font-size:22px; margin:8px 0 6px;">${escapeHtml(prompt.title)}</h3>
@@ -243,7 +212,8 @@ export function renderSearchPage() {
                   data-action="${prompt.category_id ? 'start-category' : 'go-match'}"
                   ${prompt.category_id ? `data-category="${escapeHtml(prompt.category_id)}"` : ''}
                 >
-                  ${escapeHtml(prompt.cta_label)} ${icon('arrow-right', 17)}
+                  <span>${escapeHtml(prompt.cta_label)}</span>
+                  ${icon('arrow-right', 17)}
                 </button>
               </div>
             </div>

@@ -1,3 +1,5 @@
+import { getCategoryDisplayName } from './components/product_card.js';
+import { renderProductDetailModalHtml } from './components/product_modal.js';
 import { api } from './api.js';
 import { icon } from './icons.js';
 import {
@@ -43,6 +45,31 @@ let searchDebounceTimer = null;
 let searchPageDebounceTimer = null;
 let suppressingHashEvent = false;
 let lastRetryFn = null;
+let activeModalProductId = null;
+
+function showModal(html, preserveProductId = null) {
+  const prevCard = modalEl.querySelector('.modal-card');
+  const prevScroll =
+    preserveProductId && activeModalProductId === preserveProductId && prevCard
+      ? prevCard.scrollTop
+      : 0;
+
+  activeModalProductId = preserveProductId;
+  modalEl.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+  modalEl.innerHTML = html;
+
+  const nextCard = modalEl.querySelector('.modal-card');
+  if (nextCard) {
+    nextCard.scrollTop = prevScroll;
+  }
+}
+
+function closeModal() {
+  activeModalProductId = null;
+  modalEl.classList.add('hidden');
+  document.body.classList.remove('modal-open');
+}
 
 function clearErrorBanner() {
   lastRetryFn = null;
@@ -192,17 +219,17 @@ function renderFooter() {
           ${brandMarkSvg()}
           <span>TechWisee</span>
         </div>
-        <p style="font-size:13.5px; color:var(--ink-secondary); max-width:340px; margin:0 0 10px;">
+        <p style="font-size:14px; color:var(--ink-secondary); max-width:360px; margin:0 0 10px; line-height:1.55;">
           An electronics discovery and decision-support platform helping buyers explore hardware, compare prices, and match products to real-world needs.
         </p>
-        <p class="mono" style="font-size:11px; color:var(--ink-muted); margin:0;">
-          Not an e-commerce store · Illustrative India reference pricing (₹ INR).
+        <p style="font-size:12px; color:var(--ink-muted); margin:0;">
+          Not an e-commerce store &middot; Illustrative India reference pricing (&rupee; INR).
         </p>
       </div>
 
       <div>
         <div class="eyebrow" style="margin-bottom:12px;">Popular Consultations</div>
-        <div style="display:flex; flex-direction:column; gap:8px; font-size:14px;">
+        <div class="footer-links">
           <a href="#consult/laptops" data-action="start-category" data-category="laptops">Laptops</a>
           <a href="#consult/smartphones" data-action="start-category" data-category="smartphones">Smartphones</a>
           <a href="#consult/televisions" data-action="start-category" data-category="televisions">Televisions</a>
@@ -212,7 +239,7 @@ function renderFooter() {
 
       <div>
         <div class="eyebrow" style="margin-bottom:12px;">Platform Tools</div>
-        <div style="display:flex; flex-direction:column; gap:8px; font-size:14px;">
+        <div class="footer-links">
           <a href="#categories" data-action="go-categories">Explore All 12 Categories</a>
           <a href="#price-radar" data-action="go-price-radar">Price Radar (Demo)</a>
           <a href="#compare" data-action="go-compare">Side-by-Side Comparison</a>
@@ -232,7 +259,7 @@ function renderCompareDock() {
   dockEl.classList.remove('hidden');
   dockEl.innerHTML = `
     <div class="dock-items">
-      <span class="mono" style="font-size:11.5px; opacity:0.75;">COMPARE (${store.compareIds.length}/2):</span>
+      <span class="dock-label">Compare (${store.compareIds.length}/2)</span>
       ${store.compareIds
         .map((id) => {
           const p = cachedProductsById[id];
@@ -240,7 +267,7 @@ function renderCompareDock() {
           return `
             <span class="dock-chip">
               <span>${escapeHtml(label)}</span>
-              <button type="button" data-action="remove-compare" data-id="${escapeHtml(id)}" aria-label="Remove">${icon('x', 13)}</button>
+              <button type="button" data-action="remove-compare" data-id="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(label)} from compare">${icon('x', 13)}</button>
             </span>
           `;
         })
@@ -547,8 +574,7 @@ async function openProductModal(productId) {
       cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
     } catch (err) {
       console.error(`[TechWisee] Failed to load product "${productId}":`, err);
-      modalEl.classList.remove('hidden');
-      modalEl.innerHTML = `
+      showModal(`
         <div class="modal-card" style="max-width:500px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <span class="eyebrow">Product Details Unavailable</span>
@@ -561,151 +587,12 @@ async function openProductModal(productId) {
             <button type="button" class="btn btn-secondary btn-sm" data-action="close-modal">Close</button>
           </div>
         </div>
-      `;
+      `);
       return;
     }
   }
 
-  const isFav = store.favorites.includes(p.id);
-  const isAlertOn = store.priceAlerts.includes(p.id);
-  const safeTiming = timing || {
-    has_sufficient_history: false,
-    status_message: 'Not enough price history to predict yet.',
-    suggested_action: 'MONITOR',
-    confidence: 'Low',
-    expected_discount_period: 'Seasonal category patterns',
-    explanation: 'Product price history details are currently unavailable.',
-  };
-
-  const actionClass =
-    safeTiming.suggested_action === 'BUY NOW'
-      ? 'action-buy'
-      : safeTiming.suggested_action === 'WAIT'
-        ? 'action-wait'
-        : 'action-monitor';
-
-  const timingHtml = `
-    <div class="timing-card best-time-card">
-      <div class="timing-header">
-        <div>
-          <span class="eyebrow"><span class="dot"></span> Best Time to Buy</span>
-          <div class="timing-period">
-            ${
-              safeTiming.has_sufficient_history
-                ? `Best time to buy: ${escapeHtml(safeTiming.expected_discount_period)}`
-                : escapeHtml(safeTiming.status_message)
-            }
-          </div>
-        </div>
-        <div class="timing-badges">
-          <span class="action-badge ${actionClass}">${escapeHtml(safeTiming.suggested_action)}</span>
-          <span class="mono confidence-pill">Confidence: ${escapeHtml(safeTiming.confidence)}</span>
-        </div>
-      </div>
-
-      ${
-        !safeTiming.has_sufficient_history
-          ? `<div class="timing-seasonal-note">
-              <strong>General Category Seasonal Pattern:</strong> ${escapeHtml(safeTiming.expected_discount_period)}
-            </div>`
-          : `<div class="timing-scope-note">
-              <span>${escapeHtml(safeTiming.scope_label || '')}</span>
-              ${
-                safeTiming.history_summary
-                  ? `<span class="mono">Low ${formatINR(safeTiming.history_summary.recorded_low)} · Avg ${formatINR(safeTiming.history_summary.recorded_avg)} · High ${formatINR(safeTiming.history_summary.recorded_high)} (${safeTiming.history_summary.data_points} mo)</span>`
-                  : ''
-              }
-            </div>`
-      }
-
-      <p class="timing-explanation">${escapeHtml(safeTiming.explanation)}</p>
-    </div>
-  `;
-
-  const radarHtml = renderPriceRadarTable(radar, p.full_name);
-
-  const specRows = Object.entries(p.specs || {})
-    .filter(([, v]) => typeof v !== 'boolean')
-    .map(
-      ([k, v]) => `
-      <div style="display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border); font-size:13.5px; gap:12px;">
-        <span class="mono" style="color:var(--ink-muted);">${escapeHtml(k.replaceAll('_', ' '))}</span>
-        <strong style="text-align:right;">${escapeHtml(v)}</strong>
-      </div>
-    `
-    )
-    .join('');
-
-  modalEl.classList.remove('hidden');
-  modalEl.innerHTML = `
-    <div class="modal-card">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:18px;">
-        <div>
-          <span class="eyebrow">${escapeHtml(p.brand)} · ${escapeHtml(p.category)} · Demo Catalog</span>
-          <h2 style="font-family:var(--font-display); font-size:24px; margin:6px 0 0;">${escapeHtml(p.full_name)}</h2>
-        </div>
-        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
-      </div>
-
-      <div class="modal-hero-grid">
-        <div>
-          <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" style="width:100%; border-radius:12px; aspect-ratio:4/3; object-fit:cover; background:var(--bg-subtle);" />
-          <div class="mono" style="font-size:10.5px; color:var(--ink-muted); margin-top:6px;">
-            ${
-              String(p.image || '').endsWith('.svg')
-                ? 'Category illustration · not a model-specific photo'
-                : 'Illustrative category studio visual · not model-specific'
-            }
-          </div>
-        </div>
-        <div style="display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
-          <div>
-            <div class="price-block">${formatINR(p.price)}</div>
-            <div class="demo-price-note">India Reference Price · ${escapeHtml(p.data_source)} (${escapeHtml(p.last_updated)})</div>
-            <p style="font-size:14px; color:var(--ink-secondary); margin:12px 0;">${escapeHtml(p.description)}</p>
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" data-action="toggle-compare" data-id="${escapeHtml(p.id)}" data-category="${escapeHtml(p.category)}">
-              ${icon('git-compare', 15)} ${store.compareIds.includes(p.id) ? 'In Compare List' : 'Add to Compare'}
-            </button>
-            <button type="button" class="btn ${isFav ? 'btn-accent' : 'btn-secondary'} btn-sm" data-action="toggle-favorite" data-id="${escapeHtml(p.id)}">
-              ${icon('heart', 14)} ${isFav ? 'Saved' : 'Save'}
-            </button>
-            <button type="button" class="btn ${isAlertOn ? 'btn-accent' : 'btn-secondary'} btn-sm" data-action="toggle-price-alert" data-id="${escapeHtml(p.id)}">
-              ${icon('bell', 14)} ${isAlertOn ? 'Alert Active' : 'Price Alert'}
-            </button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="demo-purchase-link" data-url="${escapeHtml(p.purchase_url)}" data-name="${escapeHtml(p.full_name)}">
-              Retail Placeholder ${icon('external-link', 14)}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="pros-cons-grid" style="margin-bottom:18px;">
-        <div>
-          <div class="eyebrow" style="margin-bottom:8px;">Key Strengths</div>
-          <ul class="reason-list">
-            ${(p.highlights || []).map((h) => `<li><span style="color:var(--emerald);">${icon('check', 14)}</span><span>${escapeHtml(h)}</span></li>`).join('')}
-          </ul>
-        </div>
-        <div>
-          <div class="eyebrow" style="margin-bottom:8px;">Considerations</div>
-          <ul class="reason-list">
-            ${(p.caveats || []).map((c) => `<li><span style="color:var(--amber);">${icon('alert-triangle', 14)}</span><span>${escapeHtml(c)}</span></li>`).join('')}
-          </ul>
-        </div>
-      </div>
-
-      ${radarHtml}
-
-      ${timingHtml}
-
-      <div>
-        <div class="eyebrow" style="margin-bottom:8px;">Full Demonstration Specifications</div>
-        ${specRows}
-      </div>
-    </div>
-  `;
+  showModal(renderProductDetailModalHtml(p, timing, radar), p.id);
 }
 
 function openAccountModal() {
@@ -713,10 +600,9 @@ function openAccountModal() {
   const favItems = store.favorites.map((id) => cachedProductsById[id]).filter(Boolean);
   const alertItems = store.priceAlerts.map((id) => cachedProductsById[id]).filter(Boolean);
 
-  modalEl.classList.remove('hidden');
-  modalEl.innerHTML = `
+  showModal(`
     <div class="modal-card" style="max-width:560px;">
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px;">
+      <div class="pd-topbar" style="padding:0 0 14px; margin-bottom:16px;">
         <div>
           <span class="eyebrow"><span class="dot"></span> Optional Account &amp; Saved Items</span>
           <h2 style="font-family:var(--font-display); font-size:22px; margin:6px 0 0;">
@@ -726,7 +612,7 @@ function openAccountModal() {
         <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
       </div>
 
-      <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 16px;">
+      <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 16px; line-height:1.55;">
         Sign-in is completely optional—you can search, browse, compare, run Find My Match, and use Price Radar as a guest. Saving a lightweight profile stores your favorites, preferences, and price alert watchlist locally in this browser.
       </p>
 
@@ -737,9 +623,9 @@ function openAccountModal() {
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
             <div>
               <strong>${escapeHtml(store.userAccount.name)}</strong>
-              ${store.userAccount.email ? `<div class="mono" style="font-size:12px; color:var(--ink-muted);">${escapeHtml(store.userAccount.email)}</div>` : ''}
+              ${store.userAccount.email ? `<div style="font-size:13px; color:var(--ink-muted); margin-top:2px;">${escapeHtml(store.userAccount.email)}</div>` : ''}
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="account-sign-out">Sign Out</button>
+            <button type="button" class="btn btn-destructive btn-sm" data-action="account-sign-out">Sign Out</button>
           </div>
         </div>
       `
@@ -763,7 +649,7 @@ function openAccountModal() {
       `
       }
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+      <div class="account-lists-grid">
         <div class="profile-card" style="padding:14px;">
           <div class="eyebrow" style="margin-bottom:8px;">${icon('heart', 13)} Favorites (${store.favorites.length})</div>
           ${
@@ -772,11 +658,11 @@ function openAccountModal() {
                   ${favItems
                     .slice(0, 4)
                     .map(
-                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:4px 6px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
+                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:6px 8px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
                     )
                     .join('')}
                 </div>`
-              : `<div style="font-size:12.5px; color:var(--ink-muted);">Use Save on any product modal.</div>`
+              : `<div style="font-size:13px; color:var(--ink-muted);">Use Save Product inside any product modal.</div>`
           }
         </div>
         <div class="profile-card" style="padding:14px;">
@@ -787,16 +673,16 @@ function openAccountModal() {
                   ${alertItems
                     .slice(0, 4)
                     .map(
-                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:4px 6px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
+                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:6px 8px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
                     )
                     .join('')}
                 </div>`
-              : `<div style="font-size:12.5px; color:var(--ink-muted);">Toggle Price Alert on any item.</div>`
+              : `<div style="font-size:13px; color:var(--ink-muted);">Toggle Price Alert on any item.</div>`
           }
         </div>
       </div>
     </div>
-  `;
+  `);
 }
 
 function renderSearchShell() {
@@ -872,26 +758,28 @@ function updateSearchBody() {
       .slice(0, 18)
       .map((p, i) => {
         const isCompared = store.compareIds.includes(p.id);
+        const categoryName = getCategoryDisplayName(p.category);
         return `
           <div class="search-row ${i === searchState.activeIdx ? 'active' : ''}" data-action="search-pick" data-id="${escapeHtml(p.id)}">
             <img class="search-thumb" src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" />
             <div class="search-row-meta">
               <div class="search-row-title">${escapeHtml(p.full_name)}</div>
               <div class="search-row-sub">
-                <span class="mono" style="text-transform:uppercase; font-size:11px;">${escapeHtml(p.category)}</span> · ${escapeHtml(p.description)}
+                <span class="search-row-cat">${escapeHtml(categoryName)}</span> &middot; ${escapeHtml(p.description)}
               </div>
             </div>
             <div class="search-row-actions">
-              <span class="mono" style="font-weight:600; font-size:13.5px;">${formatINR(p.price)}</span>
+              <span class="search-row-price">${formatINR(p.price)}</span>
               <button
                 type="button"
-                class="btn ${isCompared ? 'btn-accent' : 'btn-secondary'} btn-sm"
-                style="padding:5px 9px; font-size:12px;"
+                class="btn btn-secondary btn-sm ${isCompared ? 'is-active' : ''}"
+                style="padding:5px 10px; font-size:12px;"
                 data-action="toggle-compare"
                 data-id="${escapeHtml(p.id)}"
                 data-category="${escapeHtml(p.category)}"
+                aria-pressed="${isCompared}"
               >
-                ${isCompared ? 'Added' : 'Compare'}
+                ${isCompared ? 'Comparing' : 'Compare'}
               </button>
             </div>
           </div>
@@ -972,23 +860,30 @@ function closeSearchMenu() {
 }
 
 function openDemoPurchaseNotice(name, url) {
-  modalEl.classList.remove('hidden');
-  modalEl.innerHTML = `
+  const returnProductId = activeModalProductId;
+  showModal(`
     <div class="modal-card" style="max-width:520px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <span class="eyebrow">Advisory Disclosure</span>
+      <div class="pd-topbar" style="padding:0 0 12px; margin-bottom:14px;">
+        <span class="eyebrow"><span class="dot"></span> Advisory Disclosure</span>
         <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">${icon('x', 18)}</button>
       </div>
-      <h3 style="font-family:var(--font-display); margin:0 0 10px;">Sample Retail Link Placeholder</h3>
-      <p style="font-size:14.5px; color:var(--ink-secondary); margin:0 0 14px;">
+      <h3 style="font-family:var(--font-display); font-size:21px; margin:0 0 10px;">Sample Retail Link Placeholder</h3>
+      <p style="font-size:14.5px; color:var(--ink-secondary); margin:0 0 14px; line-height:1.58;">
         TechWisee is an independent discovery and advisory platform—it does not sell products directly or scrape live retail stores. In a live deployment, this link routes to verified retail listings for <strong>${escapeHtml(name)}</strong>.
       </p>
-      <div class="mono" style="padding:10px 12px; background:var(--bg); border:1px solid var(--border); border-radius:8px; font-size:12px; word-break:break-all; margin-bottom:16px;">
+      <div class="mono" style="padding:10px 12px; background:var(--bg); border:1px solid var(--border); border-radius:8px; font-size:12px; word-break:break-all; margin-bottom:18px; color:var(--ink-secondary);">
         ${escapeHtml(url)}
       </div>
-      <button type="button" class="btn btn-primary" data-action="close-modal">Got it</button>
+      <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap;">
+        ${
+          returnProductId
+            ? `<button type="button" class="btn btn-secondary" data-action="open-product" data-id="${escapeHtml(returnProductId)}">${icon('arrow-left', 15)} Back to Product</button>`
+            : ''
+        }
+        <button type="button" class="btn btn-primary" data-action="close-modal">Got it</button>
+      </div>
     </div>
-  `;
+  `);
 }
 
 async function applyHashRoute() {
@@ -1088,10 +983,24 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+function syncCompareViews() {
+  renderHeader();
+  renderCompareDock();
+  if (store.route === 'results' && store.results) {
+    const wrap = document.getElementById('results-cards-container');
+    if (wrap) wrap.innerHTML = renderResultsCards(store.results);
+  } else if (store.route === 'home') {
+    const wrap = document.getElementById('discoveries-grid-wrap');
+    if (wrap) wrap.innerHTML = renderDiscoveryCards();
+  } else if (store.route === 'search') {
+    renderMain(false);
+  }
+}
+
 // Central event delegation
 document.addEventListener('click', async (e) => {
   if (e.target === modalEl) {
-    modalEl.classList.add('hidden');
+    closeModal();
     return;
   }
   if (e.target === searchEl) {
@@ -1133,6 +1042,7 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'retry-product-modal') {
       await openProductModal(target.dataset.id);
     } else if (action === 'open-search') {
+      closeModal();
       openSearchMenu();
     } else if (action === 'close-search') {
       closeSearchMenu();
@@ -1144,10 +1054,12 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'search-suggestion') {
       const query = target.dataset.query || '';
       store.heroSearchQuery = query;
+      closeModal();
       await openSearchPage(query, 'all');
     } else if (action === 'search-page-cat') {
       await openSearchPage(store.searchPageQuery, target.dataset.category || 'all', false);
     } else if (action === 'go-search-page') {
+      closeModal();
       await openSearchPage(store.searchPageQuery || '', 'all');
     } else if (action === 'search-cat-filter') {
       searchState.category = target.dataset.category;
@@ -1171,20 +1083,24 @@ document.addEventListener('click', async (e) => {
         renderMain(false);
       }
     } else if (action === 'go-home') {
+      closeModal();
       clearErrorBanner();
       store.route = 'home';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'go-categories') {
+      closeModal();
       clearErrorBanner();
       store.route = 'categories';
       store.mobileMenuOpen = false;
       renderMain();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'go-match') {
+      closeModal();
       await openFindMyMatch();
     } else if (action === 'go-price-radar') {
+      closeModal();
       await openPriceRadarPage();
     } else if (action === 'radar-cat-filter') {
       store.radarCategory = target.dataset.category || 'all';
@@ -1197,16 +1113,23 @@ document.addEventListener('click', async (e) => {
       document.getElementById('todays-discoveries')?.scrollIntoView({ behavior: 'smooth' });
     } else if (action === 'scroll-popular') {
       document.getElementById('explore-categories')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (action === 'scroll-modal-section') {
+      const sectionEl = document.getElementById(target.dataset.target || '');
+      sectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (action === 'go-results') {
+      closeModal();
       clearErrorBanner();
       store.route = 'results';
       store.mobileMenuOpen = false;
       renderMain();
     } else if (action === 'go-profile') {
+      closeModal();
       await loadProfileView();
     } else if (action === 'go-compare') {
+      closeModal();
       await openComparePage();
     } else if (action === 'go-setup') {
+      closeModal();
       clearErrorBanner();
       store.route = 'setup';
       store.mobileMenuOpen = false;
@@ -1257,6 +1180,7 @@ document.addEventListener('click', async (e) => {
       setCategoryGroup(target.dataset.group);
       renderMain(false);
     } else if (action === 'start-category') {
+      closeModal();
       await startCategoryConsult(target.dataset.category);
     } else if (action === 'select-option') {
       const qid = target.dataset.qid;
@@ -1351,7 +1275,7 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'open-product') {
       await openProductModal(target.dataset.id);
     } else if (action === 'close-modal') {
-      modalEl.classList.add('hidden');
+      closeModal();
     } else if (action === 'demo-purchase-link') {
       openDemoPurchaseNotice(target.dataset.name, target.dataset.url);
     } else if (action === 'toggle-compare') {
@@ -1373,12 +1297,7 @@ document.addEventListener('click', async (e) => {
       if (store.route === 'compare') {
         await openComparePage();
       } else {
-        renderHeader();
-        renderCompareDock();
-        if (store.route === 'results' && store.results) {
-          const wrap = document.getElementById('results-cards-container');
-          if (wrap) wrap.innerHTML = renderResultsCards(store.results);
-        }
+        syncCompareViews();
       }
       if (!modalEl.classList.contains('hidden')) {
         await openProductModal(id);
@@ -1389,14 +1308,7 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'remove-compare') {
       store.compareIds = store.compareIds.filter((x) => x !== target.dataset.id);
       persistState();
-      if (store.route === 'results' && store.results) {
-        renderHeader();
-        renderCompareDock();
-        const wrap = document.getElementById('results-cards-container');
-        if (wrap) wrap.innerHTML = renderResultsCards(store.results);
-      } else {
-        renderMain(false);
-      }
+      syncCompareViews();
     }
   } catch (err) {
     handleError(err, {
@@ -1534,7 +1446,7 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     if (!modalEl.classList.contains('hidden')) {
-      modalEl.classList.add('hidden');
+      closeModal();
       return;
     }
   }

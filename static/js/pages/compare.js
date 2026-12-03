@@ -80,24 +80,44 @@ export function renderCompare(categoryProducts = []) {
           <div class="compare-table-wrap">
             <div class="compare-grid-header">
               <div class="compare-cell compare-label">Specification</div>
-              <div class="compare-cell" style="flex-direction:column; align-items:flex-start; gap:8px;">
-                <img src="${escapeHtml(comp.product_a.image)}" alt="${escapeHtml(comp.product_a.full_name)}" style="width:100%; max-height:130px; object-fit:cover; border-radius:8px; background:var(--bg-subtle);" />
-                <div style="width:100%; display:flex; justify-content:space-between; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+              <div class="compare-cell compare-product-head">
+                <img
+                  src="${escapeHtml(comp.product_a.image)}"
+                  alt="${escapeHtml(comp.product_a.full_name)}"
+                  class="compare-head-img"
+                  data-action="open-product"
+                  data-id="${escapeHtml(comp.product_a.id)}"
+                  role="button"
+                  tabindex="0"
+                />
+                <div class="compare-head-meta">
                   <div>
-                    <div class="mono" style="font-size:11px; color:var(--ink-muted);">${escapeHtml(comp.product_a.brand)}</div>
-                    <div style="font-family:var(--font-display); font-weight:700; font-size:17px;">${escapeHtml(comp.product_a.model)}</div>
+                    <div class="compare-brand">${escapeHtml(comp.product_a.brand)}</div>
+                    <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">
+                      ${escapeHtml(comp.product_a.model)}
+                    </button>
                   </div>
-                  <button class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">Details</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">Details</button>
                 </div>
               </div>
-              <div class="compare-cell" style="flex-direction:column; align-items:flex-start; gap:8px;">
-                <img src="${escapeHtml(comp.product_b.image)}" alt="${escapeHtml(comp.product_b.full_name)}" style="width:100%; max-height:130px; object-fit:cover; border-radius:8px; background:var(--bg-subtle);" />
-                <div style="width:100%; display:flex; justify-content:space-between; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+              <div class="compare-cell compare-product-head">
+                <img
+                  src="${escapeHtml(comp.product_b.image)}"
+                  alt="${escapeHtml(comp.product_b.full_name)}"
+                  class="compare-head-img"
+                  data-action="open-product"
+                  data-id="${escapeHtml(comp.product_b.id)}"
+                  role="button"
+                  tabindex="0"
+                />
+                <div class="compare-head-meta">
                   <div>
-                    <div class="mono" style="font-size:11px; color:var(--ink-muted);">${escapeHtml(comp.product_b.brand)}</div>
-                    <div style="font-family:var(--font-display); font-weight:700; font-size:17px;">${escapeHtml(comp.product_b.model)}</div>
+                    <div class="compare-brand">${escapeHtml(comp.product_b.brand)}</div>
+                    <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">
+                      ${escapeHtml(comp.product_b.model)}
+                    </button>
                   </div>
-                  <button class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">Details</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">Details</button>
                 </div>
               </div>
             </div>
