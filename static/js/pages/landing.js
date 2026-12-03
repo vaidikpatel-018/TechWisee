@@ -328,37 +328,22 @@ export function renderLanding() {
 
     <section class="section" id="find-my-match-intro">
       <div class="container">
-        <div class="match-banner">
+        <div class="match-banner match-banner-compact">
           <div class="match-banner-copy">
-            <span class="eyebrow"><span class="dot"></span> Optional Guided Consultation</span>
-            <h2 class="section-title" style="margin-top:10px;">Not sure what to buy?</h2>
+            <h2 class="section-title" style="margin:0;">Not sure what to buy?</h2>
             <p class="match-banner-text">
               Tell us what you need, and we'll help you find electronics that fit your budget and preferences—without upsells or hidden bias.
             </p>
-            <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:24px;">
-              <button type="button" class="btn btn-accent btn-lg" data-action="go-match">
-                <span>Find My Match</span>
-                ${icon('arrow-right', 18)}
-              </button>
-              <button type="button" class="btn btn-secondary btn-lg" data-action="go-compare">
-                ${icon('git-compare', 16)} Compare Two Models
-              </button>
-            </div>
           </div>
 
-          <div class="match-pillars">
-            <div class="pipe-row">
-              <span><strong>01.</strong> Answer one visual question at a time (or skip any)</span>
-              <span class="pipe-tag">60–90s</span>
-            </div>
-            <div class="pipe-row">
-              <span><strong>02.</strong> Lock mandatory rules like max budget or min RAM</span>
-              <span class="pipe-tag">Strict Filter</span>
-            </div>
-            <div class="pipe-row">
-              <span><strong>03.</strong> Inspect ranked fit scores, pros, and trade-offs</span>
-              <span class="pipe-tag">Cosine Fit</span>
-            </div>
+          <div class="match-banner-actions">
+            <button type="button" class="btn btn-accent btn-lg" data-action="go-match">
+              <span>Find My Match</span>
+              ${icon('arrow-right', 18)}
+            </button>
+            <button type="button" class="btn btn-secondary btn-lg" data-action="go-compare">
+              ${icon('git-compare', 16)} Compare Two Models
+            </button>
           </div>
         </div>
       </div>
@@ -393,58 +378,6 @@ export function renderLanding() {
                 ${icon('search', 15)} Search a Product
               </button>
             </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="best-time-intro">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Seasonal &amp; History Advisory</span>
-            <h2 class="section-title">Best Time to Buy</h2>
-          </div>
-          <p class="section-desc">
-            See whether a product's current reference price sits near its recorded low or ahead of a seasonal window—telling you whether to buy now, wait, or monitor.
-          </p>
-        </div>
-
-        <div class="timing-preview-grid">
-          <div class="timing-preview-card" data-action="open-product" data-id="lap-air-m3-13" role="button" tabindex="0">
-            <div class="timing-preview-top">
-              <span class="timing-preview-kicker">Product History</span>
-              <span class="action-badge action-buy">BUY NOW / WAIT</span>
-            </div>
-            <h3>Recorded Price Curve Analysis</h3>
-            <p>
-              When 6+ months of reference price points exist, TechWisee compares today's price to the recorded low, average, and seasonal peaks.
-            </p>
-            <span class="cat-editorial-go">Inspect MacBook Air 13 timing ${icon('arrow-right', 13)}</span>
-          </div>
-
-          <div class="timing-preview-card" data-action="open-product" data-id="tv-lg-c4-55" role="button" tabindex="0">
-            <div class="timing-preview-top">
-              <span class="timing-preview-kicker">Seasonal Patterns</span>
-              <span class="action-badge action-monitor">MONITOR</span>
-            </div>
-            <h3>Category Buying Windows</h3>
-            <p>
-              Separates category-level Indian sale cycles (mid-year tech sales, festive Q4 events) from product-specific history—never claiming guaranteed future discounts.
-            </p>
-            <span class="cat-editorial-go">Inspect LG OLED C4 timing ${icon('arrow-right', 13)}</span>
-          </div>
-
-          <div class="timing-preview-card" data-action="open-product" data-id="kb-keychron-q1-max" role="button" tabindex="0">
-            <div class="timing-preview-top">
-              <span class="timing-preview-kicker">Honest Coverage</span>
-              <span class="confidence-pill">Confidence: Low</span>
-            </div>
-            <h3>Zero Fabricated Predictions</h3>
-            <p>
-              If sufficient product history isn't available yet, TechWisee states <em>"Not enough price history to predict yet."</em> rather than inventing fake trends.
-            </p>
-            <span class="cat-editorial-go">See example on Keychron Q1 Max ${icon('arrow-right', 13)}</span>
           </div>
         </div>
       </div>

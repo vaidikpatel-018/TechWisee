@@ -1284,6 +1284,29 @@ select:focus-visible,
   line-height: 1.62;
 }
 
+.match-banner.match-banner-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px 36px;
+  flex-wrap: wrap;
+}
+
+.match-banner-compact .match-banner-copy {
+  flex: 1 1 420px;
+}
+
+.match-banner-compact .match-banner-text {
+  max-width: 580px;
+}
+
+.match-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .match-pillars {
   display: flex;
   flex-direction: column;
@@ -3620,6 +3643,14 @@ select:focus-visible,
   .pd-rating-inline {
     border-radius: 10px;
     padding: 4px 9px;
+  }
+
+  .match-banner {
+    padding: 24px 20px;
+  }
+
+  .match-banner-actions {
+    width: 100%;
   }
 
   .pd-spec-group:nth-child(3):last-child .pd-spec-list {
