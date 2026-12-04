@@ -15,7 +15,7 @@ from backend.engine.discoveries import get_todays_discoveries
 from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
 from backend.engine.price_timing import predict_best_time_to_buy
 from backend.engine.profiler import build_tech_profile
-from backend.engine.recommender import recommend_products
+from backend.engine.recommender import ALGORITHM_VERSION, recommend_products
 from backend.engine.search import rank_products_by_query, search_catalog
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,6 +55,7 @@ def api_health():
         "total_categories": len(CATEGORIES),
         "total_products": len(PRODUCTS),
         "schema_version": SCHEMA_VERSION_STEP2B,
+        "recommender_version": ALGORITHM_VERSION,
         "data_source": DATA_SOURCE,
         "data_origin": "demo",
         "last_updated": LAST_UPDATED,
@@ -198,7 +199,16 @@ def api_recommend():
     try:
         raw_limit = data.get("limit", 8)
         limit = int(8 if raw_limit is None else raw_limit)
-        result = recommend_products(category_id, answers or {}, mandatory_flags or {}, limit=limit)
+        include_relaxed = bool(data.get("include_relaxed_alternatives", False))
+        allow_budget_preview = bool(data.get("allow_budget_violation_preview", False))
+        result = recommend_products(
+            category_id,
+            answers or {},
+            mandatory_flags or {},
+            limit=limit,
+            include_relaxed_alternatives=include_relaxed,
+            allow_budget_violation_preview=allow_budget_preview,
+        )
         return jsonify(result)
     except (ValueError, TypeError) as exc:
         app.logger.warning("POST /api/recommend bad input for category_id=%s: %s", category_id, exc)

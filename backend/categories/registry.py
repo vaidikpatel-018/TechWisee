@@ -16,12 +16,12 @@ def _budget_question(
         "id": "budget",
         "step_label": "Budget",
         "prompt": f"What budget range feels right for your {category_label}?",
-        "subtitle": "Tell us how much you plan to spend, and whether this limit is strict.",
+        "subtitle": "Tell us your target budget. By default we allow modest flexibility when specs improve meaningfully.",
         "type": "single",
         "optional": False,
         "supports_mandatory_toggle": True,
-        "mandatory_default": True,
-        "mandatory_label": "Enforce strict maximum budget (never exceed ceiling)",
+        "mandatory_default": False,
+        "mandatory_label": "Strict budget ceiling (zero flexibility above limit)",
         "options": tiers,
     }
 

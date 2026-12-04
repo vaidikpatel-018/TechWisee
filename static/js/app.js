@@ -576,12 +576,13 @@ async function loadProfileView() {
   }
 }
 
-async function runRecommendations() {
+async function runRecommendations(includeRelaxed = false) {
   clearErrorBanner();
   if (!store.activeCategory) {
     await openFindMyMatch();
     return;
   }
+  store.previewRelaxed = Boolean(includeRelaxed);
   try {
     if (!store.categoryDetail) {
       const catRes = await api.getCategoryDetail(store.activeCategory);
@@ -591,6 +592,7 @@ async function runRecommendations() {
       category_id: store.activeCategory,
       answers: store.answers,
       mandatory_flags: store.mandatoryFlags,
+      include_relaxed_alternatives: store.previewRelaxed,
       limit: 8,
     };
     const res = await api.recommend(payload);
@@ -1394,16 +1396,38 @@ document.addEventListener('click', async (e) => {
       store.route = 'consult';
       renderMain();
     } else if (action === 'generate-recommendations') {
-      await runRecommendations();
+      store.explicitRelaxations = [];
+      await runRecommendations(false);
     } else if (action === 'retake-consult') {
       const cat = store.activeCategory || 'laptops';
       resetConsultation();
       await startCategoryConsult(cat);
     } else if (action === 'relax-constraint') {
       const qid = target.dataset.qid;
+      const label = target.dataset.label || qid;
+      const prevAnswer = store.answers[qid];
+      const prevFlag = store.mandatoryFlags[qid];
       store.mandatoryFlags[qid] = false;
+      if (qid === 'budget') {
+        store.answers.budget = 'no_limit';
+      }
+      if (!store.explicitRelaxations.some((item) => item.qid === qid)) {
+        store.explicitRelaxations = [...store.explicitRelaxations, { qid, label, prevAnswer, prevFlag }];
+      }
       persistState();
-      await runRecommendations();
+      await runRecommendations(false);
+    } else if (action === 'restore-constraint') {
+      const qid = target.dataset.qid;
+      const entry = store.explicitRelaxations.find((item) => item.qid === qid);
+      if (entry && entry.prevAnswer !== undefined) {
+        store.answers[qid] = entry.prevAnswer;
+      }
+      store.mandatoryFlags[qid] = entry && entry.prevFlag !== undefined ? Boolean(entry.prevFlag) : true;
+      store.explicitRelaxations = store.explicitRelaxations.filter((item) => item.qid !== qid);
+      persistState();
+      await runRecommendations(false);
+    } else if (action === 'preview-relaxed-alternatives') {
+      await runRecommendations(true);
     } else if (action === 'clear-result-filters') {
       store.brandFilter = 'all';
       store.searchQuery = '';

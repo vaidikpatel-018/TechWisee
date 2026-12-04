@@ -141,26 +141,20 @@ def get_field_state(product: Dict[str, Any], key: str) -> str:
 
 def extract_recommender_feature_row(product: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Build one numeric DataFrame row for `recommender._build_dataframe`.
+    Build one canonical feature row for recommender inspection or diagnostics.
 
-    Reads objective specs + separated evaluation scores cleanly.
-    Step 2B limitation deferred to Step 2C:
-    Legacy MinMaxScaler weights for `headphones` still include `battery_hours` and
-    `mic_score` across wireless and wired items without missing-value masking or
-    policy re-weighting. To preserve unmodified recommendation math during Step 2B,
-    only passive wired headphones with `not_applicable` battery/mic receive the
-    legacy scaler bridge constants here—never inside canonical specs or API outputs.
+    Reads objective specs, capabilities, and separated evaluation scores without
+    injecting artificial sentinel values (`99`, `0.0`, or proxy weights). Genuine
+    `None` values for missing or `not_applicable` fields remain `None`.
     """
-    cat = product["category"]
     row: Dict[str, Any] = {
         "id": product["id"],
         "brand": product["brand"],
         "model": product["model"],
-        "price": float(product["price"]),
-        "rating": float(product["rating"]),
+        "price": float(product["price"]) if product.get("price") is not None else None,
+        "rating": float(product["rating"]) if product.get("rating") is not None else None,
     }
 
-    # Combine canonical objective specs mapped to legacy column names + scores
     compat_view = (
         dict(product["specs"])
         if isinstance(product.get("specs"), dict)
@@ -168,25 +162,16 @@ def extract_recommender_feature_row(product: Dict[str, Any]) -> Dict[str, Any]:
     )
     row.update(compat_view)
 
-    # Apply Step 2C-deferred scaler compatibility only inside recommender matrix for wired headphones
-    if cat == "headphones":
-        caps = product.get("capabilities") or {}
-        if row.get("battery_hours") is None and (
-            get_field_state(product, "battery_hours") == "not_applicable"
-            or (bool(caps.get("is_wired", row.get("is_wired"))) and not bool(caps.get("is_wireless", row.get("is_wireless"))))
-        ):
-            row["battery_hours"] = 99
-        if row.get("mic_score") is None and (
-            get_field_state(product, "mic_score") == "not_applicable"
-            or caps.get("has_microphone") is False
-        ):
-            row["mic_score"] = 0.0
+    # Preserve explicit capability fields and verification metadata cleanly
+    for cap_key, cap_val in (product.get("capabilities") or {}).items():
+        if cap_key not in row:
+            row[cap_key] = cap_val
 
     return row
 
 
 def summarize_compatibility_mappings() -> Dict[str, Any]:
-    """Document compatibility field mappings and Step 2C deferrals for auditability."""
+    """Document compatibility field mappings and canonical engine reads for auditability."""
     return {
         "canonical_to_legacy_aliases": CANONICAL_TO_LEGACY_KEY_MAP,
         "derived_legacy_specs_rule": (
@@ -194,9 +179,8 @@ def summarize_compatibility_mappings() -> Dict[str, Any]:
             "`objective_specs` and `evaluations['scores']`; sentinel values (battery_hours=99, "
             "mic_score=0.0, AC speaker battery_hours=0) are excluded (remain None)."
         ),
-        "recommender_scoring_bridge_deferred_to_step2c": (
-            "`recommender._build_dataframe` uses `extract_recommender_feature_row()` so MinMaxScaler "
-            "receives legacy compatibility values strictly for passive wired headphones "
-            "(`battery_hours`, `mic_score`) without altering Step 2B recommendation math."
+        "recommender_reads_canonical_states": (
+            "Step 2C recommender consumes canonical `objective_specs`, `capabilities`, "
+            "`spec_field_states`, and `evaluations` directly with zero artificial sentinel injection."
         ),
     }

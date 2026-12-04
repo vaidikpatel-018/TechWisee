@@ -24,9 +24,11 @@ const defaultState = {
   categoryDetail: null,
   questionIndex: 0,
   answers: {},
-  mandatoryFlags: { budget: true },
+  mandatoryFlags: { budget: false },
   profile: null,
   results: null,
+  previewRelaxed: false,
+  explicitRelaxations: [],
   sortBy: 'best_match',
   brandFilter: 'all',
   searchQuery: '',
@@ -61,7 +63,7 @@ export const store = {
   mandatoryFlags:
     saved.mandatoryFlags && typeof saved.mandatoryFlags === 'object' && !Array.isArray(saved.mandatoryFlags)
       ? saved.mandatoryFlags
-      : { budget: true },
+      : { budget: false },
   compareIds: Array.isArray(saved.compareIds) ? saved.compareIds.filter((x) => typeof x === 'string') : [],
   compareCategory: typeof saved.compareCategory === 'string' ? saved.compareCategory : 'laptops',
   userAccount:
@@ -101,9 +103,11 @@ export function persistState() {
 export function resetConsultation() {
   store.questionIndex = 0;
   store.answers = {};
-  store.mandatoryFlags = { budget: true };
+  store.mandatoryFlags = { budget: false };
   store.profile = null;
   store.results = null;
+  store.previewRelaxed = false;
+  store.explicitRelaxations = [];
   store.brandFilter = 'all';
   store.searchQuery = '';
   persistState();

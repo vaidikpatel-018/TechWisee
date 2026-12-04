@@ -48,7 +48,18 @@ class TechWiseeEngineTests(unittest.TestCase):
         self.assertTrue(res["fallback"]["triggered"])
         self.assertEqual(len(res["recommendations"]), 0)
         self.assertGreater(len(res["fallback"]["diagnostics"]), 0)
-        self.assertGreater(len(res["fallback"]["relaxed_alternatives"]), 0)
+        # Step 2C: Strict constraints never auto-relax without explicit user approval
+        self.assertTrue(res["fallback"]["requires_explicit_approval"])
+        self.assertEqual(res["fallback"]["relaxed_alternatives"], [])
+        self.assertGreater(res["fallback"]["near_match_count"], 0)
+
+        res_approved = recommend_products(
+            "laptops",
+            {"usage": "programming", "budget": "under_80k", "ram": "32"},
+            {"budget": True, "ram": True},
+            include_relaxed_alternatives=True,
+        )
+        self.assertGreater(len(res_approved["fallback"]["relaxed_alternatives"]), 0)
 
     def test_recommendation_all_categories(self):
         for cat_id, cat in CATEGORIES.items():

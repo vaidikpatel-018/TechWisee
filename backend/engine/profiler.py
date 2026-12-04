@@ -6,6 +6,8 @@ editable consultant profile separating strict constraints from soft priorities.
 
 from typing import Any, Dict, List
 from backend.categories.registry import CATEGORIES
+from backend.engine.budget_policy import resolve_budget_target
+from backend.engine.utility_model import compute_dynamic_weights
 
 
 def _find_option(question: Dict[str, Any], opt_id: Any) -> Dict[str, Any] | None:
@@ -133,12 +135,11 @@ def build_tech_profile(
 
     persona = _derive_persona(category_id, answers)
 
-    # Budget summary
-    budget_q = questions_by_id.get("budget")
-    budget_opt = _find_option(budget_q, answers.get("budget")) if budget_q else None
-    max_price = budget_opt.get("max_price", 9999999) if budget_opt else 9999999
-    budget_strict = bool(flags.get("budget", True)) and max_price < 9999999
-    budget_label = budget_opt["label"] if budget_opt else "Flexible"
+    # Budget summary (flexible target by default unless user explicitly enforces strict mode)
+    budget_info = resolve_budget_target(category_id, answers, flags)
+    max_price = budget_info["max_price"]
+    budget_strict = budget_info["budget_strict"]
+    budget_label = budget_info["budget_label"]
 
     # Usage summary
     usage_q = questions_by_id.get("usage")
@@ -151,8 +152,8 @@ def build_tech_profile(
     key_priorities: List[str] = []
 
     if budget_strict:
-        mandatory_conditions.append(f"Max budget: {budget_label}")
-    elif max_price < 9999999:
+        mandatory_conditions.append(f"Strict max budget: {budget_label}")
+    elif budget_info["has_budget_limit"]:
         important_requirements.append(f"Target budget: {budget_label} (flexible)")
 
     for q in cat["questionnaire"]:
@@ -204,11 +205,9 @@ def build_tech_profile(
     if preferred_brands and flags.get("preferred_brands", False):
         mandatory_conditions.append(f"Only brands: {', '.join(preferred_brands)}")
 
-    # Derive key priorities from category scoring weights if none explicitly selected
+    # Derive key priorities from active Step 2C scoring weights if none explicitly selected
     if not key_priorities:
-        usage_id = answers.get("usage", "")
-        sc = cat["scoring_config"]
-        weights = sc.get("usage_weight_overrides", {}).get(usage_id, sc["base_weights"])
+        weights = compute_dynamic_weights(category_id, answers)
         top_keys = sorted(weights.items(), key=lambda kv: kv[1], reverse=True)[:3]
         pretty_map = {
             "cpu_score": "Processor Speed",
@@ -246,6 +245,11 @@ def build_tech_profile(
             "stylus_score": "Stylus Precision",
             "precision_score": "Input Precision",
             "durability_score": "Build Durability",
+            "wireless_fit": "Wireless Freedom",
+            "wired_fit": "Wired Signal Path",
+            "panel_match_fit": "Panel Preference",
+            "telephoto_fit": "Telephoto Reach",
+            "target_screen_fit": "Preferred Screen Size",
         }
         key_priorities = [pretty_map.get(k, k.replace("_", " ").title()) for k, _ in top_keys]
 
@@ -256,6 +260,8 @@ def build_tech_profile(
         "budget_label": budget_label,
         "budget_strict": budget_strict,
         "max_price": max_price,
+        "tolerance_inr": budget_info["tolerance_inr"],
+        "permitted_max_price": budget_info["permitted_max_price"],
         "purpose_label": purpose_label,
         "mandatory_conditions": mandatory_conditions,
         "important_requirements": important_requirements,

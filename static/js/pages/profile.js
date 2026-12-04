@@ -81,7 +81,7 @@ export function renderProfile() {
             ${
               profile.budget_strict
                 ? 'Products exceeding this ceiling will never appear in primary recommendations.'
-                : 'Budget is treated as a soft value guide.'
+                : 'Treats this budget as a target with modest adaptive flexibility when stronger options justify it.'
             }
           </p>
         </div>

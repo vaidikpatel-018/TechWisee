@@ -314,32 +314,33 @@ class CatalogMigrationTests(unittest.TestCase):
         self.assertEqual(jbl["spec_field_states"]["requires_battery"], "missing")
 
     def test_reproducible_recommendation_parity_across_all_12_categories(self):
-        baseline_surveys = [
-            ("laptops", {"usage": "gaming", "budget": "under_120k", "priority": "performance"}, {"budget": True}, 12, ["lap-legion-5i", "lap-zephyrus-g14", "lap-xps-16", "lap-mbp-14-pro"], 84),
-            ("laptops", {"usage": "programming", "budget": "under_150k", "ram": "16"}, {"budget": True, "ram": True}, 12, ["lap-xps-16", "lap-zephyrus-g14", "lap-mbp-14-pro", "lap-legion-5i"], 79),
-            ("smartphones", {"usage": "photography", "budget": "under_90k", "camera_need": "pro"}, {"budget": True}, 12, ["ph-s24-ultra", "ph-oneplus-13", "ph-pixel-9-pro", "ph-iphone-16-pro"], 83),
-            ("televisions", {"usage": "cinema", "budget": "under_150k", "room_light": "dark"}, {"budget": True}, 10, ["tv-sony-a95l-65", "tv-samsung-s90d-65", "tv-lg-c4-65", "tv-lg-c4-55"], 85),
-            ("monitors", {"usage": "creative", "budget": "under_75k", "usbc_need": "yes"}, {"budget": True, "usbc_need": True}, 4, ["mon-apple-studio", "mon-dell-u2723qe", "mon-benq-pd2705u", "mon-lg-34wq75c"], None),
-            ("cameras", {"usage": "video", "budget": "under_200k", "video_res": "4k60"}, {"budget": True}, 10, ["cam-nikon-z6iii", "cam-sony-a7iv", "cam-panasonic-s5ii", "cam-sony-a6700"], None),
-            ("headphones", {"usage": "commute", "budget": "no_limit", "anc_need": "strong"}, {"budget": False}, 12, ["hp-bose-qc-ultra", "hp-senn-m4", "hp-beyer-dt770", "hp-sony-xm5"], 68),
-            ("headphones", {"usage": "studio", "budget": "no_limit", "anc_need": "none", "connectivity": "wired"}, {"budget": False, "connectivity": True}, 3, ["hp-senn-hd600", "hp-beyer-dt770", "hp-ath-m50x"], 86),
-            ("headphones", {"usage": "calls", "budget": "no_limit"}, {"budget": False}, 12, ["hp-bose-qc-ultra", "hp-sony-xm5", "hp-apple-app2", "hp-senn-m4"], 77),
-            ("microphones", {"usage": "podcast", "budget": "no_limit", "connection": "usb"}, {"budget": False, "connection": True}, 8, ["mic-shure-mv7plus", "mic-rode-podmic-usb", "mic-rode-nt1-5g", "mic-elgato-wave3"], None),
-            ("keyboards", {"usage": "coding", "budget": "no_limit"}, {"budget": False}, 10, ["kb-keychron-q1-max", "kb-hhkb-hybrid", "kb-nuphy-air75-v2", "kb-keychron-v1-max"], None),
-            ("mice", {"usage": "esports", "budget": "no_limit"}, {"budget": False}, 10, ["mse-razer-dav3-pro", "mse-logi-gpx2", "mse-lamzu-atlantis", "mse-pulsar-x2v2"], None),
-            ("speakers", {"usage": "desk_studio", "budget": "no_limit"}, {"budget": False}, 10, ["spk-sonos-era300", "spk-yamaha-hs5", "spk-sonos-era100", "spk-edifier-mr4"], None),
-            ("speakers", {"usage": "portable", "budget": "no_limit"}, {"budget": False}, 10, ["spk-bose-soundlink-flex", "spk-sonos-era300", "spk-jbl-charge5", "spk-yamaha-hs5"], None),
-            ("tablets", {"usage": "drawing", "budget": "no_limit"}, {"budget": False}, 10, ["tab-ipad-pro-m4-11", "tab-galaxy-s9", "tab-surface-pro11", "tab-ipad-air-m2-11"], None),
-            ("gaming", {"usage": "competitive", "budget": "no_limit"}, {"budget": False}, 10, ["gam-steamdeck-oled", "gam-razer-wolverine-v3", "gam-elgato-streamdeck", "gam-elgato-hd60x"], None),
-        ]
+        try:
+            from tests.step2b_baseline_fixtures import (
+                STEP2B_BASELINE_FIXTURES,
+                STEP2C_EXPECTED_BASELINES,
+            )
+        except ImportError:
+            from step2b_baseline_fixtures import (
+                STEP2B_BASELINE_FIXTURES,
+                STEP2C_EXPECTED_BASELINES,
+            )
 
-        for cat_id, answers, flags, exp_matched, exp_top_ids, exp_top1_score in baseline_surveys:
+        # Verify frozen Step 2B reference fixtures remain intact alongside Step 2C targets
+        self.assertEqual(len(STEP2B_BASELINE_FIXTURES), 16)
+        self.assertEqual(len(STEP2C_EXPECTED_BASELINES), 16)
+        step2b_commute = next(row for row in STEP2B_BASELINE_FIXTURES if row[0] == "headphones" and row[1]["usage"] == "commute")
+        self.assertIn("hp-beyer-dt770", step2b_commute[4])
+        step2b_portable = next(row for row in STEP2B_BASELINE_FIXTURES if row[0] == "speakers" and row[1]["usage"] == "portable")
+        self.assertEqual(step2b_portable[3], 10)
+
+        for cat_id, answers, flags, exp_matched, exp_top_ids, exp_top1_score in STEP2C_EXPECTED_BASELINES:
             res = recommend_products(cat_id, answers, flags, limit=10)
             self.assertEqual(res["matched_count"], exp_matched, f"Matched count diff on {cat_id}: {answers}")
             got_ids = [r["id"] for r in res["recommendations"][:len(exp_top_ids)]]
             self.assertEqual(got_ids, exp_top_ids, f"Ranking diff on {cat_id}: {answers}")
+            self.assertNotIn("match_score", res["recommendations"][0])
             if exp_top1_score is not None:
-                self.assertEqual(res["recommendations"][0]["match_score"], exp_top1_score)
+                self.assertEqual(res["recommendations"][0]["internal_rank_score"], exp_top1_score)
 
     def test_zero_sentinels_exposed_in_any_public_api_payload(self):
         client = app.test_client()
@@ -409,16 +410,18 @@ class CatalogMigrationTests(unittest.TestCase):
         self.assertNotIn("hp-ath-m50x", {p["id"] for p in s_none["exact_matches"]})
 
     def test_recommender_bridge_preserves_baselines_without_exposing_sentinels(self):
-        # Verify internal bridge provides expected float shape for headphones without leaking to API products
+        # Step 2C completely removes artificial bridge constants (99 / 0.0) from recommender feature rows
         hp_wired = get_canonical_product_by_id("hp-ath-m50x")
         assert hp_wired
         row = extract_recommender_feature_row(hp_wired)
-        self.assertEqual(row["battery_hours"], 99)
-        self.assertEqual(row["mic_score"], 0.0)
+        self.assertIsNone(row["battery_hours"])
+        self.assertIsNone(row["mic_score"])
+        self.assertFalse(row["has_microphone"])
+        self.assertFalse(row["is_battery_powered"])
         self.assertIsNone(hp_wired["objective_specs"]["battery_hours"])
         self.assertIsNone(get_product_by_id("hp-ath-m50x")["specs"]["battery_hours"])
 
-        # Verify studio wired headphone survey succeeds without TypeError on None battery_hours
+        # Verify studio wired headphone survey succeeds cleanly with zero TypeError on None battery_hours/mic_score
         rec_studio = recommend_products(
             "headphones",
             {"usage": "studio", "budget": "no_limit", "anc_need": "none", "connectivity": "wired"},

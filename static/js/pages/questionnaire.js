@@ -117,9 +117,13 @@ export function renderQuestionnaire() {
               </div>
               <div style="font-size:12.5px; color:var(--ink-muted); margin-top:2px;">
                 ${
-                  isNoPrefSelected && q.id !== 'budget'
-                    ? 'Select a specific requirement above for this strict filter to take effect.'
-                    : 'When enabled, products outside this condition are strictly excluded.'
+                  q.id === 'budget'
+                    ? isMandatoryOn
+                      ? 'Strict limit active — zero flexibility above this price.'
+                      : 'Flexible target active — allows modest adaptive flexibility when suitability improves meaningfully.'
+                    : isNoPrefSelected
+                      ? 'Select a specific requirement above for this strict filter to take effect.'
+                      : 'When enabled, products outside this condition are strictly excluded.'
                 }
               </div>
             </div>
