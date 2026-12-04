@@ -1,22 +1,29 @@
 """
-Illustrative Multi-Retailer Price Radar Data (INR ₹) for TechWisee.
+Illustrative Multi-Retailer Price Radar Demo Data (INR ₹) for TechWisee.
 
 Architecture & Transparency Rules:
 - Kept strictly separate from the main product catalog (catalog.py).
 - Compares the EXACT same product, model, and variant configuration across
   retailers (never loose name-only matches).
-- All prices, discounts, availability statuses, and URLs are illustrative
-  demonstration entries (`is_demo: True`), NOT live retail scraping.
+- All prices, discounts, availability statuses, and URLs are unverified
+  illustrative demonstration entries (`is_demo: True`, `data_origin: "demo"`,
+  `offer_verification: "unverified"`), NOT live retail scraping or independently
+  verified store listings.
+- Entries whose variant specification conflicts with catalog.py are held in
+  QUARANTINED_PRICE_RADAR and excluded from active Price Radar results.
 """
 
-from typing import Dict, List, Optional, TypedDict
+from typing import Any, Dict, List, Optional, TypedDict
 
 
 RADAR_DISCLOSURE = (
-    "Illustrative demonstration retailer comparison (INR ₹). "
-    "No live store scraping or real-time retail prices are claimed."
+    "Illustrative demonstration retailer comparison (INR ₹, unverified). "
+    "No live store scraping or independently verified retail prices are claimed."
 )
-RADAR_DEFAULT_VERIFIED = "2026-12-02T14:30:00+05:30"
+RADAR_DEFAULT_TIMESTAMP = "2026-12-02T14:30:00+05:30"
+RADAR_DEFAULT_VERIFIED = RADAR_DEFAULT_TIMESTAMP  # Backward-compatible constant alias
+
+VALID_OFFER_VERIFICATIONS = ("unverified", "verified", "stale", "unavailable")
 
 
 class RetailerOffer(TypedDict):
@@ -28,11 +35,26 @@ class RetailerOffer(TypedDict):
     availability: str
     last_verified: str
     is_demo: bool
+    data_origin: str
+    offer_verification: str
 
 
 class ProductRadarEntry(TypedDict):
     variant_label: str
     offers: List[RetailerOffer]
+
+
+class QuarantinedRadarEntry(TypedDict):
+    product_id: str
+    status: str
+    conflict_type: str
+    conflicting_fields: List[str]
+    catalog_configuration: Dict[str, Any]
+    radar_configuration: Dict[str, Any]
+    conflict_reason: str
+    quarantined_at: str
+    data_origin: str
+    original_entry: ProductRadarEntry
 
 
 def _offer(
@@ -42,18 +64,30 @@ def _offer(
     original_price: Optional[int] = None,
     discount_verified: bool = False,
     availability: str = "In Stock (Demo)",
-    last_verified: str = RADAR_DEFAULT_VERIFIED,
+    last_verified: str = RADAR_DEFAULT_TIMESTAMP,
+    *,
+    data_origin: str = "demo",
+    offer_verification: str = "unverified",
 ) -> RetailerOffer:
+    if offer_verification not in VALID_OFFER_VERIFICATIONS:
+        raise ValueError(f"Invalid offer_verification: {offer_verification}")
+    is_demo = data_origin == "demo"
+    # Demo or unverified offers must never claim verified discounts
+    effective_discount_verified = (
+        bool(discount_verified) and not is_demo and offer_verification == "verified"
+    )
     slug = retailer.lower().replace(" ", "-").replace(".", "")
     return {
         "retailer": retailer,
         "price": price,
         "original_price": original_price,
-        "discount_verified": discount_verified,
+        "discount_verified": effective_discount_verified,
         "listing_url": f"https://example.com/demo-price-radar/{slug}/{pid}",
         "availability": availability,
         "last_verified": last_verified,
-        "is_demo": True,
+        "is_demo": is_demo,
+        "data_origin": data_origin,
+        "offer_verification": "unverified" if is_demo else offer_verification,
     }
 
 
@@ -66,23 +100,6 @@ DEMO_PRICE_RADAR: Dict[str, ProductRadarEntry] = {
             _offer("Flipkart", "lap-air-m3-13", 126990, 134900, True, "In Stock (Demo)", "2026-12-02T14:05:00+05:30"),
             _offer("Croma", "lap-air-m3-13", 129900, 134900, True, "Limited Stock (Demo)", "2026-12-02T13:40:00+05:30"),
             _offer("Reliance Digital", "lap-air-m3-13", 131900, None, False, "In Stock (Demo)", "2026-12-02T13:20:00+05:30"),
-        ],
-    },
-    "lap-zenbook-14": {
-        "variant_label": "Ryzen AI · 16 GB RAM · 512 GB SSD · 14\" OLED",
-        "offers": [
-            _offer("Flipkart", "lap-zenbook-14", 98990, 109990, True, "In Stock (Demo)", "2026-12-02T14:20:00+05:30"),
-            _offer("Amazon India", "lap-zenbook-14", 101990, 109990, True, "In Stock (Demo)", "2026-12-02T14:10:00+05:30"),
-            _offer("Croma", "lap-zenbook-14", 104990, None, False, "In Stock (Demo)", "2026-12-02T12:50:00+05:30"),
-            _offer("Reliance Digital", "lap-zenbook-14", 104990, None, False, "Limited Stock (Demo)", "2026-12-02T11:30:00+05:30"),
-        ],
-    },
-    "lap-pavilion-aero": {
-        "variant_label": "Ryzen 7 · 16 GB RAM · 512 GB SSD · 13.3\"",
-        "offers": [
-            _offer("Amazon India", "lap-pavilion-aero", 69990, 79990, True, "In Stock (Demo)", "2026-12-02T13:55:00+05:30"),
-            _offer("Flipkart", "lap-pavilion-aero", 71490, 79990, True, "In Stock (Demo)", "2026-12-02T13:45:00+05:30"),
-            _offer("Reliance Digital", "lap-pavilion-aero", 73990, None, False, "In Stock (Demo)", "2026-12-02T12:00:00+05:30"),
         ],
     },
 
@@ -286,5 +303,74 @@ DEMO_PRICE_RADAR: Dict[str, ProductRadarEntry] = {
 }
 
 
+# Conflicting demo entries preserved for auditability; excluded from active Price Radar lookups
+QUARANTINED_PRICE_RADAR: Dict[str, QuarantinedRadarEntry] = {
+    "lap-zenbook-14": {
+        "product_id": "lap-zenbook-14",
+        "status": "quarantined",
+        "conflict_type": "variant_spec_mismatch",
+        "conflicting_fields": ["storage_gb"],
+        "catalog_configuration": {
+            "cpu_label": "Ryzen AI 7 Series",
+            "ram_gb": 16,
+            "storage_gb": 1024,
+            "reference_price_inr": 104990,
+        },
+        "radar_configuration": {
+            "variant_label": "Ryzen AI · 16 GB RAM · 512 GB SSD · 14\" OLED",
+        },
+        "conflict_reason": (
+            "Catalogue record lap-zenbook-14 specifies 1024 GB (1 TB) SSD, whereas "
+            "the original Price Radar record specifies 512 GB SSD."
+        ),
+        "quarantined_at": "2026-12-04T00:00:00+05:30",
+        "data_origin": "demo",
+        "original_entry": {
+            "variant_label": "Ryzen AI · 16 GB RAM · 512 GB SSD · 14\" OLED",
+            "offers": [
+                _offer("Flipkart", "lap-zenbook-14", 98990, 109990, False, "In Stock (Demo)", "2026-12-02T14:20:00+05:30"),
+                _offer("Amazon India", "lap-zenbook-14", 101990, 109990, False, "In Stock (Demo)", "2026-12-02T14:10:00+05:30"),
+                _offer("Croma", "lap-zenbook-14", 104990, None, False, "In Stock (Demo)", "2026-12-02T12:50:00+05:30"),
+                _offer("Reliance Digital", "lap-zenbook-14", 104990, None, False, "Limited Stock (Demo)", "2026-12-02T11:30:00+05:30"),
+            ],
+        },
+    },
+    "lap-pavilion-aero": {
+        "product_id": "lap-pavilion-aero",
+        "status": "quarantined",
+        "conflict_type": "variant_spec_mismatch",
+        "conflicting_fields": ["cpu_label"],
+        "catalog_configuration": {
+            "cpu_label": "Ryzen 5 8640U",
+            "gpu_label": "Radeon 760M",
+            "ram_gb": 16,
+            "storage_gb": 512,
+            "reference_price_inr": 73990,
+        },
+        "radar_configuration": {
+            "variant_label": "Ryzen 7 · 16 GB RAM · 512 GB SSD · 13.3\"",
+        },
+        "conflict_reason": (
+            "Catalogue record lap-pavilion-aero specifies Ryzen 5 8640U (Radeon 760M), whereas "
+            "the original Price Radar record specifies Ryzen 7."
+        ),
+        "quarantined_at": "2026-12-04T00:00:00+05:30",
+        "data_origin": "demo",
+        "original_entry": {
+            "variant_label": "Ryzen 7 · 16 GB RAM · 512 GB SSD · 13.3\"",
+            "offers": [
+                _offer("Amazon India", "lap-pavilion-aero", 69990, 79990, False, "In Stock (Demo)", "2026-12-02T13:55:00+05:30"),
+                _offer("Flipkart", "lap-pavilion-aero", 71490, 79990, False, "In Stock (Demo)", "2026-12-02T13:45:00+05:30"),
+                _offer("Reliance Digital", "lap-pavilion-aero", 73990, None, False, "In Stock (Demo)", "2026-12-02T12:00:00+05:30"),
+            ],
+        },
+    },
+}
+
+
 def get_radar_entry(product_id: str) -> Optional[ProductRadarEntry]:
     return DEMO_PRICE_RADAR.get(product_id)
+
+
+def get_quarantined_radar_entry(product_id: str) -> Optional[QuarantinedRadarEntry]:
+    return QUARANTINED_PRICE_RADAR.get(product_id)

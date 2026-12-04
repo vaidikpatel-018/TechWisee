@@ -19,7 +19,7 @@ export function renderPriceRadarTable(radar, productName = '') {
               ${escapeHtml(radar?.status_message || 'Cross-retailer Price Radar demo coverage is not yet configured for this model.')}
             </h3>
           </div>
-          <span class="confidence-pill">Demo Coverage Pending</span>
+          <span class="confidence-pill">${radar?.is_quarantined ? 'Variant Conflict &middot; Quarantined' : 'Demo Coverage Pending'}</span>
         </div>
         <p class="radar-disclosure-note">
           ${icon('info', 14)}
@@ -81,7 +81,7 @@ export function renderPriceRadarTable(radar, productName = '') {
               <th>Original</th>
               <th>Discount</th>
               <th>Availability</th>
-              <th>Verified (IST)</th>
+              <th>${radar.is_demo_data ? 'Demo Timestamp (IST)' : 'Verified (IST)'}</th>
               <th class="radar-col-action"><span class="sr-only">Retail Link</span></th>
             </tr>
           </thead>
@@ -108,7 +108,7 @@ export function renderPriceRadarTable(radar, productName = '') {
                     }
                   </td>
                   <td data-label="Availability" class="radar-cell-avail">${escapeHtml(o.availability)}</td>
-                  <td data-label="Verified" class="radar-cell-time mono">${escapeHtml(formatVerifiedTime(o.last_verified))}</td>
+                  <td data-label="${radar.is_demo_data ? 'Timestamp' : 'Verified'}" class="radar-cell-time mono">${escapeHtml(formatVerifiedTime(o.last_verified))}</td>
                   <td data-label="Action" class="radar-cell-action">
                     <button
                       type="button"

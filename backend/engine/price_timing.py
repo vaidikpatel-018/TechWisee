@@ -21,7 +21,7 @@ from datetime import date
 from typing import Any, Dict, List
 import numpy as np
 
-from backend.data.price_history import PricePoint, get_price_history
+from backend.data.price_history import PricePoint, get_price_history, get_quarantined_price_history
 from backend.utils import format_inr
 
 MIN_HISTORY_POINTS = 6
@@ -180,6 +180,10 @@ def _analyze_product_history(
         "confidence": confidence,
         "general_seasonal_period": seasonal["window_label"],
         "is_forecast_ml": False,
+        "is_demo_data": True,
+        "data_origin": "demo",
+        "is_history_quarantined": False,
+        "quarantine_reason": None,
         "history_summary": {
             "data_points": len(history),
             "recorded_low": int(round(hist_min)),
@@ -213,7 +217,14 @@ def predict_best_time_to_buy(
     if len(history) >= MIN_HISTORY_POINTS:
         return _analyze_product_history(product, history, seasonal, today)
 
-    # Insufficient product-specific history: never invent historical prices
+    quarantined = get_quarantined_price_history(product["id"])
+    quarantine_note = (
+        " Existing demo price history for this model is quarantined because its exact variant configuration could not be established."
+        if quarantined
+        else ""
+    )
+
+    # Insufficient or quarantined product-specific history: never invent historical prices
     return {
         "has_sufficient_history": False,
         "prediction_scope": "seasonal_only",
@@ -222,11 +233,15 @@ def predict_best_time_to_buy(
         "expected_discount_period": seasonal["window_label"],
         "suggested_action": "MONITOR",
         "explanation": (
-            f"Product-specific price history is unavailable. In general, {seasonal['rationale']} "
+            f"Product-specific price history is unavailable.{quarantine_note} In general, {seasonal['rationale']} "
             f"Monitor pricing if your purchase is not urgent; discounts are never guaranteed."
         ),
         "confidence": "Low",
         "general_seasonal_period": seasonal["window_label"],
         "is_forecast_ml": False,
+        "is_demo_data": bool(product.get("is_demo", True)),
+        "data_origin": product.get("data_origin", "demo"),
+        "is_history_quarantined": quarantined is not None,
+        "quarantine_reason": quarantined["conflict_reason"] if quarantined else None,
         "history_summary": None,
     }

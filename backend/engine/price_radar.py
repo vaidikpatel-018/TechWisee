@@ -2,16 +2,24 @@
 TechWisee Price Radar — Cross-Retailer Comparison Engine (MVP).
 
 Architecture notes:
-- Decoupled from catalog.py and recommender.py so verified retailer feeds can
+- Decoupled from catalog.py and recommender.py so authorized retailer feeds can
   replace the illustrative demonstration store later without changing UI contracts.
 - Enforces exact product, model, and variant matching (`variant_label`).
+- Quarantined records with conflicting variant specs are excluded from active
+  results, lowest-price calculations, and savings summaries.
 - Never fabricates live prices, verified discounts, or active store URLs.
 """
 
 from typing import Any, Dict, List, Optional
 
 from backend.data.catalog import PRODUCTS, get_product_by_id
-from backend.data.price_radar import DEMO_PRICE_RADAR, RADAR_DISCLOSURE, get_radar_entry
+from backend.data.price_radar import (
+    DEMO_PRICE_RADAR,
+    QUARANTINED_PRICE_RADAR,
+    RADAR_DISCLOSURE,
+    get_quarantined_radar_entry,
+    get_radar_entry,
+)
 from backend.utils import format_inr
 
 
@@ -23,7 +31,17 @@ def _is_available(availability: str) -> bool:
 def _enrich_offer(raw: Dict[str, Any], lowest_price: Optional[int]) -> Dict[str, Any]:
     price = int(raw["price"])
     original_price = int(raw["original_price"]) if raw.get("original_price") else None
-    discount_verified = bool(raw.get("discount_verified")) and original_price is not None and original_price > price
+    is_demo = bool(raw.get("is_demo", True))
+    data_origin = raw.get("data_origin", "demo" if is_demo else "external")
+    offer_verification = raw.get("offer_verification", "unverified")
+    # Demo or unverified offers must never present discounts as verified
+    discount_verified = (
+        not is_demo
+        and offer_verification == "verified"
+        and bool(raw.get("discount_verified"))
+        and original_price is not None
+        and original_price > price
+    )
     discount_amount = (original_price - price) if discount_verified else None
     discount_pct = int(round((discount_amount / original_price) * 100)) if discount_verified and original_price else None
     available = _is_available(raw.get("availability", ""))
@@ -39,7 +57,9 @@ def _enrich_offer(raw: Dict[str, Any], lowest_price: Optional[int]) -> Dict[str,
         "availability": raw.get("availability", "Unknown"),
         "is_available": available,
         "last_verified": raw["last_verified"],
-        "is_demo": bool(raw.get("is_demo", True)),
+        "is_demo": is_demo,
+        "data_origin": data_origin,
+        "offer_verification": "unverified" if is_demo else offer_verification,
         "is_lowest": available and lowest_price is not None and price == lowest_price,
     }
 
@@ -48,18 +68,29 @@ def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
     """Build exact-variant cross-retailer comparison data for a catalog product."""
     entry = get_radar_entry(product["id"])
     if not entry or not entry.get("offers"):
+        quarantined = get_quarantined_radar_entry(product["id"])
+        is_quarantined = quarantined is not None
+        status_message = (
+            "Cross-retailer Price Radar offers for this model are quarantined due to a configuration mismatch (exact variant verification required)."
+            if is_quarantined
+            else "Cross-retailer Price Radar demo coverage is not yet configured for this model."
+        )
         return {
             "product_id": product["id"],
             "has_radar_data": False,
             "is_demo_data": True,
+            "data_origin": "demo",
             "exact_variant_matched": False,
+            "is_quarantined": is_quarantined,
+            "quarantine_reason": quarantined["conflict_reason"] if quarantined else None,
+            "conflict_fields": list(quarantined["conflicting_fields"]) if quarantined else [],
             "variant_label": None,
             "retailer_count": 0,
             "lowest_offer": None,
             "highest_price": None,
             "potential_savings": 0,
             "offers": [],
-            "status_message": "Cross-retailer Price Radar demo coverage is not yet configured for this model.",
+            "status_message": status_message,
             "disclosure": RADAR_DISCLOSURE,
         }
 
@@ -77,18 +108,23 @@ def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
     lowest_offer = next((o for o in enriched if o["is_lowest"]), enriched[0] if enriched else None)
     potential_savings = max(0, highest_price - int(lowest_offer["price"])) if lowest_offer else 0
 
-    verified_mrp = max((int(o["original_price"]) for o in raw_offers if o.get("original_price")), default=None)
+    reference_mrp = max((int(o["original_price"]) for o in raw_offers if o.get("original_price")), default=None)
     savings_vs_mrp = (
-        max(0, verified_mrp - int(lowest_offer["price"]))
-        if lowest_offer and verified_mrp and lowest_offer.get("discount_verified")
+        max(0, reference_mrp - int(lowest_offer["price"]))
+        if lowest_offer and reference_mrp and lowest_offer.get("discount_verified")
         else None
     )
+    is_demo_data = all(o["is_demo"] for o in enriched) if enriched else True
 
     return {
         "product_id": product["id"],
         "has_radar_data": True,
-        "is_demo_data": True,
+        "is_demo_data": is_demo_data,
+        "data_origin": "demo" if is_demo_data else "external",
         "exact_variant_matched": True,
+        "is_quarantined": False,
+        "quarantine_reason": None,
+        "conflict_fields": [],
         "variant_label": entry["variant_label"],
         "retailer_count": len(enriched),
         "lowest_offer": lowest_offer,
@@ -98,7 +134,7 @@ def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
         "offers": enriched,
         "status_message": (
             f"Lowest demo listing: {format_inr(lowest_offer['price'])} at {lowest_offer['retailer']}"
-            + (f" (save {format_inr(potential_savings)} across retailers)" if potential_savings > 0 else "")
+            + (f" (save {format_inr(potential_savings)} across demo listings)" if potential_savings > 0 else "")
             if lowest_offer
             else "No retailer offers available."
         ),
@@ -110,7 +146,7 @@ def list_price_radar_highlights(
     category_id: Optional[str] = None,
     query: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Return all products with Price Radar data, sorted by potential retailer savings."""
+    """Return all active (non-quarantined) products with Price Radar data, sorted by savings."""
     q = (query or "").strip().lower()
     items: List[Dict[str, Any]] = []
 
@@ -121,7 +157,7 @@ def list_price_radar_highlights(
         if category_id and prod["category"] != category_id:
             continue
         radar = get_price_radar_for_product(prod)
-        if not radar["has_radar_data"]:
+        if not radar["has_radar_data"] or radar.get("is_quarantined"):
             continue
         if q:
             haystack = " ".join([
@@ -143,7 +179,9 @@ def list_price_radar_highlights(
         "items": items,
         "total": len(items),
         "total_catalog_covered": len(DEMO_PRICE_RADAR),
+        "quarantined_count": len(QUARANTINED_PRICE_RADAR),
         "total_catalog_size": len(PRODUCTS),
         "is_demo_data": True,
+        "data_origin": "demo",
         "disclosure": RADAR_DISCLOSURE,
     }

@@ -161,4 +161,5 @@ def get_todays_discoveries() -> Dict[str, Any]:
             "worth_exploring": worth_exploring,
         },
         "is_demo_data": True,
+        "data_origin": "demo",
     }

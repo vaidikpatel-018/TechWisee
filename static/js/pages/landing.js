@@ -357,7 +357,7 @@ export function renderLanding() {
             <h2 class="section-title">Price Radar</h2>
           </div>
           <p class="section-desc">
-            Compare the exact same product, model, and configuration across Amazon India, Flipkart, Croma, and Reliance Digital to spot lower prices and verified savings.
+            Compare the exact same product, model, and configuration across Amazon India, Flipkart, Croma, and Reliance Digital to spot lower prices and illustrative savings (demo data).
           </p>
         </div>
 

@@ -573,7 +573,7 @@ function synthesizeThinkTwiceIf(product) {
   const caveats = Array.isArray(product.caveats) ? product.caveats.filter(Boolean) : [];
   if (caveats.length === 0) return null;
 
-  // Build concise, factual limitation summary strictly from verified caveats
+  // Build concise, factual limitation summary strictly from recorded caveats
   const clauses = caveats.slice(0, 2).map((c) => lowerFirst(String(c).replace(/\.$/, '')));
   if (clauses.length === 0) return null;
 

@@ -1,6 +1,6 @@
-# TechWise — Intelligent Electronics Recommendation Platform
+# TechWisee — Intelligent Electronics Discovery & Advisory Platform
 
-TechWise is an interactive electronics advisory web application built with **Python (Flask, Pandas, NumPy, Scikit-learn)** and a modular **HTML / CSS / ES6 JavaScript** frontend.
+TechWisee is an interactive electronics advisory web application built with **Python (Flask, Pandas, NumPy, Scikit-learn)** and a modular **HTML / CSS / ES6 JavaScript** frontend.
 
 It helps buyers translate real-world usage, room/carry conditions, and strict budget boundaries into ranked product shortlists and side-by-side comparisons.
 
@@ -26,7 +26,10 @@ techwise/
 ├── requirements.txt              # Python dependencies
 ├── backend/
 │   ├── categories/registry.py    # Category schemas, adaptive questionnaires, weights
-│   ├── data/catalog.py           # Curated demonstration catalog (126 products)
+│   ├── data/
+│   │   ├── catalog.py            # Illustrative demonstration catalog (126 unverified demo products)
+│   │   ├── price_history.py      # Illustrative 12-month demo price curves (with variant-conflict quarantine)
+│   │   └── price_radar.py        # Illustrative demo retailer listings (with variant-conflict quarantine)
 │   └── engine/
 │       ├── profiler.py           # User Tech Profile generator
 │       ├── recommender.py        # Pandas + NumPy + Scikit-learn recommendation engine
@@ -63,4 +66,4 @@ techwise/
 python tests/test_engine.py -v
 ```
 
-> **Transparency Note**: All products, specifications, and prices are illustrative demonstration data (`is_demo: true`), and the scoring engine uses transparent rule-configured category weights plus cosine similarity rather than a trained machine learning model.
+> **Transparency Note**: All catalogue products, specifications, reference prices (`demo_reference` / `importer_estimate`), historical monthly price series, illustrative ratings, and retailer Price Radar offers are **unverified illustrative demonstration data** (`is_demo: true`, `data_origin: "demo"`, placeholder `example.com` URLs). Nothing in the built-in demonstration dataset is claimed to be independently verified live retail or manufacturer-audited data. The recommendation engine uses transparent rule-configured category weights plus cosine similarity rather than a trained machine learning model.

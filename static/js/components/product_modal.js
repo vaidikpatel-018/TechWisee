@@ -296,7 +296,7 @@ export function renderProductDetailModalHtml(product, timing, radar) {
             <div class="pd-price-block">
               <div class="pd-price-main">${formatINR(product.price)}</div>
               <div class="pd-price-meta">
-                India Reference Price &middot; ${escapeHtml(product.data_source)} (Updated ${escapeHtml(product.last_updated)})
+                ${product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'} &middot; ${escapeHtml(product.data_source)} (Updated ${escapeHtml(product.last_updated)} &middot; Unverified)
               </div>
               ${
                 lowestOffer

@@ -54,6 +54,7 @@ def api_health():
         "total_categories": len(CATEGORIES),
         "total_products": len(PRODUCTS),
         "data_source": DATA_SOURCE,
+        "data_origin": "demo",
         "last_updated": LAST_UPDATED,
     })
 
@@ -98,6 +99,7 @@ def api_products():
         "products": items,
         "total": len(items),
         "is_demo_data": True,
+        "data_origin": "demo",
         "data_source": DATA_SOURCE,
     })
 

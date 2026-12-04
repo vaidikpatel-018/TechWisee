@@ -295,6 +295,7 @@ def search_catalog(
             "suggested_queries": SUGGESTED_QUERIES,
             "total_matches": len(popular),
             "is_demo_data": True,
+            "data_origin": "demo",
         }
 
     scored_items: List[Tuple[float, str, Optional[str], Dict[str, Any]]] = []
@@ -399,4 +400,5 @@ def search_catalog(
         "suggested_queries": SUGGESTED_QUERIES,
         "total_matches": len(scored_items),
         "is_demo_data": True,
+        "data_origin": "demo",
     }

@@ -298,10 +298,26 @@ def _build_personalized_reasons(
 
     if profile["budget_strict"] and product["price"] <= profile["max_price"]:
         margin = profile["max_price"] - product["price"]
-        if margin >= 5000:
-            reasons.append(f"Fits comfortably inside your {format_inr(profile['max_price'])} ceiling ({format_inr(margin)} headroom)")
+        is_demo = bool(product.get("is_demo", True))
+        ref_type = product.get("reference_price_type", "demo_reference")
+        ref_verified = product.get("reference_price_verification", "unverified") == "verified" and not is_demo
+        if ref_verified:
+            if margin >= 5000:
+                reasons.append(f"Fits within your {format_inr(profile['max_price'])} ceiling ({format_inr(margin)} headroom)")
+            else:
+                reasons.append(f"Stays within your {format_inr(profile['max_price'])} maximum budget")
+        elif ref_type == "importer_estimate" or product.get("lifecycle_status") == "regional_import":
+            reasons.append(
+                f"Estimated import price ({format_inr(product['price'])}, demo) sits within your {format_inr(profile['max_price'])} target"
+            )
+        elif margin >= 5000:
+            reasons.append(
+                f"Within your {format_inr(profile['max_price'])} ceiling based on demo reference price ({format_inr(margin)} below limit)"
+            )
         else:
-            reasons.append(f"Stays within your {format_inr(profile['max_price'])} maximum budget")
+            reasons.append(
+                f"Within your {format_inr(profile['max_price'])} limit based on demo reference price"
+            )
 
     if category_id == "laptops":
         if answers.get("ram") in ("16", "32") and specs["ram_gb"] >= int(answers["ram"]):

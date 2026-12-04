@@ -6,14 +6,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import app
 from backend.categories.registry import CATEGORIES
-from backend.data.catalog import get_products_by_category
+from backend.data.catalog import DATA_SOURCE, PRODUCTS, get_product_by_id, get_products_by_category
+from backend.data.price_history import DEMO_PRICE_HISTORY, QUARANTINED_PRICE_HISTORY
+from backend.data.price_radar import DEMO_PRICE_RADAR, QUARANTINED_PRICE_RADAR
 from backend.engine.recommender import recommend_products
 from backend.engine.comparator import compare_products
 from backend.engine.price_timing import predict_best_time_to_buy
 from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
 from backend.engine.search import search_catalog
 from backend.engine.discoveries import get_todays_discoveries
-from backend.data.catalog import get_product_by_id
 
 
 class TechWiseeEngineTests(unittest.TestCase):
@@ -390,6 +391,126 @@ class TechWiseeEngineTests(unittest.TestCase):
             self.assertEqual(ram_sparse["value_b"], "Not specified")
             self.assertEqual(ram_sparse["winner"], "tie")
             self.assertIsNotNone(sparse_comp["verdict"]["insufficient_info"])
+
+    def test_step1_catalog_trust_metadata_and_126_ids_preserved(self):
+        self.assertEqual(len(PRODUCTS), 126)
+        self.assertEqual(len({p["id"] for p in PRODUCTS}), 126)
+        self.assertEqual(DATA_SOURCE, "TechWisee Demo Reference Catalog")
+
+        regional_imports = {"lap-framework-13", "kb-hhkb-hybrid", "gam-steamdeck-oled"}
+        for p in PRODUCTS:
+            self.assertTrue(p["is_demo"])
+            self.assertEqual(p["data_origin"], "demo")
+            self.assertEqual(p["spec_verification"], "unverified")
+            self.assertEqual(p["reference_price_inr"], p["price"])
+            self.assertEqual(p["reference_price_origin"], "demo")
+            self.assertEqual(p["reference_price_verification"], "unverified")
+            self.assertIn("example.com/demo-retailer/", p["purchase_url"])
+            self.assertEqual(p["trust"]["spec_verification"], "unverified")
+            self.assertEqual(p["trust"]["rating_verification"], "unverified")
+            if p["id"] in regional_imports:
+                self.assertEqual(p["lifecycle_status"], "regional_import")
+                self.assertEqual(p["reference_price_type"], "importer_estimate")
+            else:
+                self.assertEqual(p["lifecycle_status"], "unknown")
+                self.assertEqual(p["reference_price_type"], "demo_reference")
+
+        # Catalogue specs were not rewritten to force a match; battery_wh stays omitted
+        zenbook = get_product_by_id("lap-zenbook-14")
+        aero = get_product_by_id("lap-pavilion-aero")
+        self.assertIsNotNone(zenbook)
+        self.assertIsNotNone(aero)
+        self.assertEqual(zenbook["specs"]["storage_gb"], 1024)
+        self.assertEqual(aero["specs"]["cpu_label"], "Ryzen 5 8640U")
+        for lap in get_products_by_category("laptops"):
+            self.assertNotIn("battery_wh", lap["specs"])
+
+    def test_step1_quarantined_price_radar_offers_excluded_and_preserved(self):
+        self.assertEqual(len(DEMO_PRICE_RADAR), 22)
+        self.assertEqual(len(QUARANTINED_PRICE_RADAR), 2)
+        self.assertNotIn("lap-zenbook-14", DEMO_PRICE_RADAR)
+        self.assertNotIn("lap-pavilion-aero", DEMO_PRICE_RADAR)
+
+        # Original quarantined records are preserved with structured conflict reasons
+        q_zen = QUARANTINED_PRICE_RADAR["lap-zenbook-14"]
+        q_aero = QUARANTINED_PRICE_RADAR["lap-pavilion-aero"]
+        self.assertEqual(q_zen["conflicting_fields"], ["storage_gb"])
+        self.assertIn("512 GB SSD", q_zen["original_entry"]["variant_label"])
+        self.assertEqual(len(q_zen["original_entry"]["offers"]), 4)
+        self.assertEqual(q_aero["conflicting_fields"], ["cpu_label"])
+        self.assertIn("Ryzen 7", q_aero["original_entry"]["variant_label"])
+        self.assertEqual(len(q_aero["original_entry"]["offers"]), 3)
+
+        # Quarantined entries are excluded from product lookup, highlights, search, and discoveries
+        for pid in ("lap-zenbook-14", "lap-pavilion-aero"):
+            radar = get_price_radar_for_product(get_product_by_id(pid))
+            self.assertFalse(radar["has_radar_data"])
+            self.assertTrue(radar["is_quarantined"])
+            self.assertEqual(radar["offers"], [])
+            self.assertIsNone(radar["lowest_offer"])
+            self.assertEqual(radar["potential_savings"], 0)
+            self.assertTrue(bool(radar["quarantine_reason"]))
+
+            r_api = self.client.get(f"/api/products/{pid}/price-radar")
+            self.assertEqual(r_api.status_code, 200)
+            r_json = r_api.get_json()["price_radar"]
+            self.assertFalse(r_json["has_radar_data"])
+            self.assertTrue(r_json["is_quarantined"])
+
+        highlights = list_price_radar_highlights()
+        highlight_ids = {item["product"]["id"] for item in highlights["items"]}
+        self.assertEqual(highlights["total"], 22)
+        self.assertEqual(highlights["quarantined_count"], 2)
+        self.assertNotIn("lap-zenbook-14", highlight_ids)
+        self.assertNotIn("lap-pavilion-aero", highlight_ids)
+
+        # No demo Price Radar offer ever claims verified status
+        for item in highlights["items"]:
+            for offer in item["radar"]["offers"]:
+                self.assertTrue(offer["is_demo"])
+                self.assertEqual(offer["data_origin"], "demo")
+                self.assertEqual(offer["offer_verification"], "unverified")
+                self.assertFalse(offer["discount_verified"])
+
+        # Search metadata must not surface quarantined cheapest prices
+        search_res = search_catalog("Zenbook 14")
+        zen_match = next(p for p in search_res["exact_matches"] if p["id"] == "lap-zenbook-14")
+        self.assertFalse(zen_match["has_price_radar"])
+        self.assertIsNone(zen_match["radar_lowest_price"])
+
+    def test_step1_quarantined_price_history_handled_safely(self):
+        self.assertEqual(len(DEMO_PRICE_HISTORY), 11)
+        self.assertEqual(len(QUARANTINED_PRICE_HISTORY), 1)
+        self.assertNotIn("lap-zenbook-14", DEMO_PRICE_HISTORY)
+        self.assertEqual(len(QUARANTINED_PRICE_HISTORY["lap-zenbook-14"]["history"]), 12)
+
+        zenbook = get_product_by_id("lap-zenbook-14")
+        timing = predict_best_time_to_buy(zenbook)
+        self.assertFalse(timing["has_sufficient_history"])
+        self.assertEqual(timing["prediction_scope"], "seasonal_only")
+        self.assertEqual(timing["status_message"], "Not enough price history to predict yet.")
+        self.assertEqual(timing["confidence"], "Low")
+        self.assertIsNone(timing["history_summary"])
+        self.assertTrue(timing["is_history_quarantined"])
+        self.assertIn("quarantined", timing["explanation"].lower())
+
+        r_timing = self.client.get("/api/products/lap-zenbook-14/best-time-to-buy")
+        self.assertEqual(r_timing.status_code, 200)
+        payload = r_timing.get_json()["best_time_to_buy"]
+        self.assertFalse(payload["has_sufficient_history"])
+        self.assertTrue(payload["is_history_quarantined"])
+
+    def test_step1_demo_budget_wording_and_api_compatibility(self):
+        # Demo budget reasons clarify demo/estimated reference pricing rather than verified retail affordability
+        rec = recommend_products("laptops", {"usage": "programming", "budget": "125k_185k"}, {"budget": True})
+        self.assertGreater(len(rec["recommendations"]), 0)
+        for item in rec["recommendations"]:
+            self.assertIn("demo", item["reasons"][0].lower())
+
+        for endpoint in ("/api/health", "/api/products", "/api/discoveries", "/api/price-radar", "/api/search?q=laptop"):
+            resp = self.client.get(endpoint)
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.get_json().get("data_origin"), "demo")
 
 
 if __name__ == "__main__":

@@ -1,19 +1,25 @@
 """
-TechWisee Curated India Reference Catalog (Prices in INR ₹).
+TechWisee Illustrative Demonstration Product Catalog (Prices in INR ₹).
 
 Important transparency notice:
-Prices reflect verified Indian market / official retail reference prices (INR)
-researched across major Indian stores (Flipkart, Amazon.in, Croma, Apple India,
-Reliance Digital, Sony Center, MDComputers, Headphone Zone, Keychron India)
-as of Dec 2026. Prices can vary with bank offers and regional stock. Models not
-officially sold in India (e.g., Framework 13, HHKB, Steam Deck OLED) show
-approximate landed/importer pricing clearly noted in descriptions.
+All 126 products, specifications, illustrative ratings, reference prices, and
+example.com purchase URLs in this file are curated demonstration entries
+(`is_demo: True`, `data_origin: "demo"`), NOT independently verified live retail
+prices or manufacturer-audited specifications. Models not officially distributed
+in India (e.g., Framework 13, HHKB HYBRID Type-S, Steam Deck OLED) carry
+`lifecycle_status: "regional_import"` and `reference_price_type: "importer_estimate"`
+with approximate landed/importer estimates clearly noted in their descriptions.
 """
 
 from typing import Any, Dict, List
 
 LAST_UPDATED = "2026-12-02"
-DATA_SOURCE = "TechWisee India Reference Catalog"
+DATA_SOURCE = "TechWisee Demo Reference Catalog"
+
+VALID_DATA_ORIGINS = ("demo", "external", "editorial")
+VALID_PRODUCT_LIFECYCLES = ("unknown", "announced", "active", "discontinued", "regional_import")
+VALID_SPEC_VERIFICATIONS = ("unverified", "verified", "stale")
+VALID_REFERENCE_PRICE_TYPES = ("demo_reference", "importer_estimate", "official_mrp")
 
 
 def _p(
@@ -28,7 +34,33 @@ def _p(
     specs: Dict[str, Any],
     highlights: List[str],
     caveats: List[str],
+    *,
+    data_origin: str = "demo",
+    lifecycle_status: str = "unknown",
+    spec_verification: str = "unverified",
+    reference_price_type: str = "demo_reference",
+    reference_price_origin: str = "demo",
+    reference_price_verification: str = "unverified",
 ) -> Dict[str, Any]:
+    if data_origin not in VALID_DATA_ORIGINS:
+        raise ValueError(f"Invalid data_origin: {data_origin}")
+    if lifecycle_status not in VALID_PRODUCT_LIFECYCLES:
+        raise ValueError(f"Invalid lifecycle_status: {lifecycle_status}")
+    if spec_verification not in VALID_SPEC_VERIFICATIONS:
+        raise ValueError(f"Invalid spec_verification: {spec_verification}")
+    if reference_price_type not in VALID_REFERENCE_PRICE_TYPES:
+        raise ValueError(f"Invalid reference_price_type: {reference_price_type}")
+    if reference_price_origin not in VALID_DATA_ORIGINS:
+        raise ValueError(f"Invalid reference_price_origin: {reference_price_origin}")
+    if reference_price_verification not in VALID_SPEC_VERIFICATIONS:
+        raise ValueError(f"Invalid reference_price_verification: {reference_price_verification}")
+
+    is_demo = data_origin == "demo"
+    if is_demo:
+        # Demo records must never be marked as independently verified
+        spec_verification = "unverified"
+        reference_price_verification = "unverified"
+
     ext = "svg" if category in ("speakers", "tablets", "gaming") else "jpg"
     return {
         "id": pid,
@@ -43,7 +75,24 @@ def _p(
         "review_count": reviews,
         "purchase_url": f"https://example.com/demo-retailer/{category}/{pid}",
         "data_source": DATA_SOURCE,
-        "is_demo": True,
+        "is_demo": is_demo,
+        "data_origin": data_origin,
+        "lifecycle_status": lifecycle_status,
+        "spec_verification": spec_verification,
+        "reference_price_inr": price,
+        "reference_price_type": reference_price_type,
+        "reference_price_origin": reference_price_origin,
+        "reference_price_verification": reference_price_verification,
+        "trust": {
+            "data_origin": data_origin,
+            "lifecycle_status": lifecycle_status,
+            "spec_verification": spec_verification,
+            "reference_price_type": reference_price_type,
+            "reference_price_origin": reference_price_origin,
+            "reference_price_verification": reference_price_verification,
+            "rating_origin": data_origin,
+            "rating_verification": "unverified" if is_demo else spec_verification,
+        },
         "last_updated": LAST_UPDATED,
         "highlights": highlights,
         "caveats": caveats,
@@ -116,7 +165,9 @@ PRODUCTS: List[Dict[str, Any]] = [
         "screen_in": 13.5, "refresh_hz": 120, "battery_hours": 9.5, "weight_kg": 1.30, "portability_score": 9.0,
         "is_oled_or_wide_gamut": True, "is_quiet": True, "is_upgradeable": True},
        ["User-replaceable RAM, SSD, battery, and ports", "3:2 tall matte screen ideal for coding", "Strong Linux support"],
-       ["Not officially sold in India (requires import + customs)", "Average speakers"]),
+       ["Not officially sold in India (requires import + customs)", "Average speakers"],
+       lifecycle_status="regional_import",
+       reference_price_type="importer_estimate"),
     _p("lap-aspire-swift", "laptops", "Acer", "Swift Go 14 Value Edition", 76990, 4.4, 215,
        "Approachable student and everyday laptop delivering 16GB RAM below ₹80,000.",
        {"cpu_label": "Core Ultra 5 125H", "cpu_score": 7.4, "gpu_label": "Intel Arc Integrated", "gpu_score": 4.4,
@@ -639,7 +690,9 @@ PRODUCTS: List[Dict[str, Any]] = [
         "hot_swappable": "No", "mount_style": "Integrated Case", "typing_feel_score": 9.8,
         "gaming_latency_score": 6.8, "build_score": 9.0, "portability_score": 9.2},
        ["Sublime muted 'thock' for 10-hour coding marathons", "Lightweight & compact"],
-       ["Not officially distributed in India (import duties apply)", "Unique Unix layout"]),
+       ["Not officially distributed in India (import duties apply)", "Unique Unix layout"],
+       lifecycle_status="regional_import",
+       reference_price_type="importer_estimate"),
     _p("kb-keychron-c3-pro", "keyboards", "Keychron", "C3 Pro QMK/VIA", 6999, 4.5, 410,
        "Entry wired gasket mechanical under ₹7,500 that still gives full QMK/VIA remapping.",
        {"layout": "TKL (80%)", "switch_type": "Keychron Red/Brown", "connectivity": "Wired USB-C",
@@ -900,7 +953,9 @@ PRODUCTS: List[Dict[str, Any]] = [
         "polling_hz": 250, "special_feature": "90Hz HDR OLED + Trackpads", "precision_score": 9.6,
         "durability_score": 9.4, "feature_score": 9.9},
        ["Stunning 90Hz HDR OLED + long battery efficiency", "Repairable & unmatched Steam integration"],
-       ["Not officially sold by Valve in India (importer markup applies)", "Some anti-cheat games need Windows"]),
+       ["Not officially sold by Valve in India (importer markup applies)", "Some anti-cheat games need Windows"],
+       lifecycle_status="regional_import",
+       reference_price_type="importer_estimate"),
     _p("gam-logi-g923", "gaming", "Logitech", "G923 TrueForce Racing Wheel", 39990, 4.6, 350,
        "Leather-wrapped sim racing wheel and metal pedals featuring TrueForce engine vibration feedback.",
        {"accessory_type": "Sim Racing Wheel", "platform": "PC / PS5 or Xbox", "connectivity": "Wired USB",

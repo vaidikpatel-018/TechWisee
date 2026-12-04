@@ -2,8 +2,8 @@
 TechWisee Side-by-Side Comparison Engine.
 Compares two products in the same category across category-specific dimensions,
 highlights meaningful differences without blindly declaring a single universal winner,
-translates verified drawbacks into plain buyer impact, and builds a practical verdict
-grounded strictly in verified catalogue data.
+translates recorded drawbacks into plain buyer impact, and builds a practical verdict
+grounded strictly in recorded catalogue data.
 """
 
 import re
@@ -164,7 +164,7 @@ def _join_clauses(items: List[str]) -> str:
     return f"{', '.join(items[:-1])}, and {items[-1]}"
 
 
-# Translates verified technical caveats into everyday buyer impact without inferring unsupported flaws.
+# Translates recorded technical caveats into everyday buyer impact without inferring unsupported flaws.
 _CAVEAT_IMPACT_RULES: List[Tuple[Optional[Tuple[str, ...]], str, str]] = [
     (
         None,
@@ -275,7 +275,7 @@ _CAVEAT_IMPACT_RULES: List[Tuple[Optional[Tuple[str, ...]], str, str]] = [
 
 
 def _translate_caveat(raw_caveat: str, category_id: str) -> Optional[str]:
-    """Convert a single verified caveat into a concise practical impact note for everyday buyers."""
+    """Convert a single recorded caveat into a concise practical impact note for everyday buyers."""
     cleaned = str(raw_caveat or "").strip().rstrip(".")
     if not cleaned:
         return None
@@ -526,7 +526,7 @@ def _buyer_guidance(
     own_wins: List[str],
     category_id: str,
 ) -> str:
-    """Summarize what kind of buyer each product fits best, strictly from verified facts."""
+    """Summarize what kind of buyer each product fits best, strictly from recorded facts."""
     reasons: List[str] = []
     if prod.get("price") and other.get("price") and prod["price"] < other["price"] - max(1500, int(other["price"] * 0.04)):
         reasons.append(f"lower cost (saves {format_inr(other['price'] - prod['price'])})")
@@ -572,7 +572,7 @@ def _build_buying_verdict(
             "tailored_to_user": bool(answers),
             "insufficient_info": insufficient_msg,
             "highlights": {
-                "performance": "Insufficient verified performance data to separate these products.",
+                "performance": "Insufficient recorded performance data to separate these products.",
                 "value": _value_summary(prod_a, prod_b, a_wins, b_wins),
                 "portability_label": "Portability & Practical Fit",
                 "portability": "Insufficient specification coverage to judge portability or daily fit.",
@@ -666,7 +666,7 @@ def compare_products(
         raw_a = prod_a.get("price") if key == "price" else (prod_a.get("specs") or {}).get(key)
         raw_b = prod_b.get("price") if key == "price" else (prod_b.get("specs") or {}).get(key)
 
-        # Skip any field that has no verified data on either product (prevents blank/null/invented rows)
+        # Skip any field that has no recorded data on either product (prevents blank/null/invented rows)
         if _is_missing(raw_a) and _is_missing(raw_b):
             continue
 

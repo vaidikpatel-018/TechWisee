@@ -141,7 +141,7 @@ export function renderResultsCards(res) {
 
                 <div>
                   <div class="price-block">${formatINR(p.price)}</div>
-                  <div class="demo-price-note">India Reference Price (INR)</div>
+                  <div class="demo-price-note">${p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>
                 </div>
 
                 <div class="rec-actions">
@@ -277,7 +277,7 @@ export function renderResults() {
                     <div class="rec-aside">
                       <div>
                         <div class="price-block">${formatINR(p.price)}</div>
-                        <div class="demo-price-note">India Reference Price (INR)</div>
+                        <div class="demo-price-note">${p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>
                       </div>
                       <button type="button" class="btn btn-primary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">View Details</button>
                     </div>
@@ -345,7 +345,7 @@ export function renderResults() {
               aria-label="Filter recommendations"
             />
             <span style="font-size:12px; color:var(--ink-muted);">
-              India Reference Catalog (&rupee; INR) &middot; Rule + Cosine Scoring
+              Demo Reference Catalog (&rupee; INR) &middot; Rule + Cosine Scoring
             </span>
           </div>
         </div>

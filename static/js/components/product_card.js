@@ -88,7 +88,7 @@ export function renderProductCard(product, options = {}) {
                 ? `<div class="product-card-radar">
                     ${icon('trending-down', 13)} Radar from ${formatINR(radarLowestPrice)}
                   </div>`
-                : `<div class="product-card-price-note">India reference price</div>`
+                : `<div class="product-card-price-note">${product.reference_price_type === 'importer_estimate' ? 'Demo import estimate' : 'Demo reference price'}</div>`
             }
           </div>
 
