@@ -18,12 +18,14 @@ from backend.engine.price_timing import predict_best_time_to_buy
 from backend.engine.profiler import build_tech_profile
 from backend.engine.recommender import ALGORITHM_VERSION, recommend_products
 from backend.engine.search import rank_products_by_query, search_catalog
+from backend.db.session import bind_session_teardown
 from backend.repositories import (
     APP_EXTENSION_KEY,
+    DB_MANAGER_EXTENSION_KEY,
     InvalidRepositoryQueryError,
     RepositoryContainer,
     RepositoryError,
-    create_default_repositories,
+    create_configured_repositories,
     resolve_repositories,
 )
 
@@ -36,9 +38,24 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
     """Create and configure a Flask application backed by `repositories`."""
     application = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATE_DIR)
     application.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
-    application.extensions[APP_EXTENSION_KEY] = (
-        repositories if repositories is not None else create_default_repositories()
-    )
+    if repositories is not None:
+        container = repositories
+        managers = []
+        seen_ids = set()
+        for repo in (container.products, container.offers, container.price_history):
+            mgr = getattr(repo, "session_manager", None)
+            if mgr is not None and id(mgr) not in seen_ids:
+                seen_ids.add(id(mgr))
+                managers.append(mgr)
+    else:
+        container, session_mgr = create_configured_repositories()
+        managers = [session_mgr] if session_mgr is not None else []
+
+    application.extensions[APP_EXTENSION_KEY] = container
+    if managers:
+        application.extensions[DB_MANAGER_EXTENSION_KEY] = managers[0]
+        for mgr in managers:
+            bind_session_teardown(application, mgr)  # type: ignore[arg-type]
 
     def _repos() -> RepositoryContainer:
         return resolve_repositories(application.extensions.get(APP_EXTENSION_KEY))

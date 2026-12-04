@@ -13,6 +13,7 @@ env/
 # Environment variables & logs
 .env
 .env.*
+!.env.example
 *.log
 
 # OS / Editor

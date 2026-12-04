@@ -1,21 +1,20 @@
 """
-Repository Container & Scoped Dependency Provider for TechWisee (Step 3).
+Repository Container & Scoped Dependency Provider for TechWisee (Steps 3 & 4B).
 
-Decouples engines and Flask HTTP endpoints cleanly from hardcoded global modules
-without introducing database-specific libraries or uncontrolled mutable globals:
+Decouples engines and Flask HTTP endpoints cleanly from storage backing details:
 - `RepositoryContainer` bundles configured `ProductRepository`, `OfferRepository`,
   and `PriceHistoryRepository` instances.
-- `resolve_repositories()` selects repositories cleanly in order:
-  1. Explicit per-call `repositories` / single-repo dependency parameters.
-  2. Active `contextvars` test/request override (`override_repositories(...)`).
-  3. Flask `current_app.extensions["techwisee_repositories"]` when inside an app context.
-  4. Lazily initialized default `InMemory*Repository` container.
+- `create_default_repositories()` creates the default in-memory demo container.
+- `create_postgres_repositories()` creates PostgreSQL read-only snapshot repositories
+  without exposing elevated migration or ingestion credentials.
+- `create_configured_repositories()` resolves `TECHWISEE_STORAGE_BACKEND` (`memory` default
+  or `postgres`), failing closed if PostgreSQL configuration is missing or invalid.
 """
 
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import Iterator, Mapping, Optional, Tuple
 
 from backend.repositories.in_memory import (
     InMemoryOfferRepository,
@@ -29,6 +28,7 @@ from backend.repositories.interfaces import (
 )
 
 APP_EXTENSION_KEY = "techwisee_repositories"
+DB_MANAGER_EXTENSION_KEY = "techwisee_db_session_manager"
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,49 @@ def create_default_repositories() -> RepositoryContainer:
         offers=InMemoryOfferRepository(),
         price_history=InMemoryPriceHistoryRepository(),
     )
+
+
+def create_postgres_repositories(
+    environ: Optional[Mapping[str, str]] = None,
+    *,
+    config=None,
+) -> Tuple[RepositoryContainer, object]:
+    """
+    Instantiate PostgreSQL read-only repositories and return `(container, session_manager)`.
+    Raises `DatabaseConfigurationError` / `DataSourceUnavailableError` cleanly when misconfigured.
+    """
+    from backend.db.config import load_runtime_database_config
+    from backend.db.session import ReadOnlySessionManager, create_readonly_engine
+    from backend.repositories.postgres import (
+        PostgreSQLOfferRepository,
+        PostgreSQLPriceHistoryRepository,
+        PostgreSQLProductRepository,
+    )
+
+    cfg = config if config is not None else load_runtime_database_config(environ)
+    engine = create_readonly_engine(cfg)
+    manager = ReadOnlySessionManager(engine, masked_url=cfg.masked_url)
+    container = RepositoryContainer(
+        products=PostgreSQLProductRepository(manager),
+        offers=PostgreSQLOfferRepository(manager),
+        price_history=PostgreSQLPriceHistoryRepository(manager),
+    )
+    return container, manager
+
+
+def create_configured_repositories(
+    environ: Optional[Mapping[str, str]] = None,
+) -> Tuple[RepositoryContainer, Optional[object]]:
+    """
+    Resolve runtime storage backend (`memory` default or `postgres`) strictly without
+    silently falling back to demo data if `postgres` is selected and invalid.
+    """
+    from backend.db.config import resolve_storage_backend
+
+    backend = resolve_storage_backend(environ)
+    if backend == "postgres":
+        return create_postgres_repositories(environ)
+    return create_default_repositories(), None
 
 
 def get_repositories() -> RepositoryContainer:
