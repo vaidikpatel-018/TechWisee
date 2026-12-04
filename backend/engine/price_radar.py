@@ -1,26 +1,26 @@
 """
-TechWisee Price Radar — Cross-Retailer Comparison Engine (MVP).
+TechWisee Price Radar — Cross-Retailer Comparison Engine (Step 3 Repository-Backed).
 
 Architecture notes:
-- Decoupled from catalog.py and recommender.py so authorized retailer feeds can
-  replace the illustrative demonstration store later without changing UI contracts.
+- Retrieves exact-variant retailer offers and quarantine records strictly through
+  `OfferRepository` and `ProductRepository` (no hardcoded data-module imports).
 - Enforces exact product, model, and variant matching (`variant_label`).
-- Quarantined records with conflicting variant specs are excluded from active
-  results, lowest-price calculations, and savings summaries.
-- Never fabricates live prices, verified discounts, or active store URLs.
+- Excludes quarantined records cleanly by default while preserving honest notices.
+- Computes display enrichments, verified discount badges, and lowest available prices
+  strictly in the engine layer (storage returns raw exact-variant offers only).
 """
 
 from typing import Any, Dict, List, Optional
 
-from backend.data.catalog import PRODUCTS, get_product_by_id
-from backend.data.price_radar import (
-    DEMO_PRICE_RADAR,
-    QUARANTINED_PRICE_RADAR,
-    RADAR_DISCLOSURE,
-    get_quarantined_radar_entry,
-    get_radar_entry,
+from backend.repositories import (
+    OfferRepository,
+    ProductRepository,
+    RepositoryContainer,
+    resolve_repositories,
 )
 from backend.utils import format_inr
+
+_UNSET = object()
 
 
 def _is_available(availability: str) -> bool:
@@ -64,11 +64,14 @@ def _enrich_offer(raw: Dict[str, Any], lowest_price: Optional[int]) -> Dict[str,
     }
 
 
-def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
-    """Build exact-variant cross-retailer comparison data for a catalog product."""
-    entry = get_radar_entry(product["id"])
+def build_price_radar_response(
+    product: Dict[str, Any],
+    entry: Optional[Dict[str, Any]],
+    quarantined: Optional[Dict[str, Any]],
+    disclosure: str,
+) -> Dict[str, Any]:
+    """Assemble exact-variant cross-retailer comparison payload from repository records."""
     if not entry or not entry.get("offers"):
-        quarantined = get_quarantined_radar_entry(product["id"])
         is_quarantined = quarantined is not None
         status_message = (
             "Cross-retailer Price Radar offers for this model are quarantined due to a configuration mismatch (exact variant verification required)."
@@ -91,7 +94,7 @@ def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
             "potential_savings": 0,
             "offers": [],
             "status_message": status_message,
-            "disclosure": RADAR_DISCLOSURE,
+            "disclosure": disclosure,
         }
 
     raw_offers = list(entry["offers"])
@@ -138,25 +141,83 @@ def get_price_radar_for_product(product: Dict[str, Any]) -> Dict[str, Any]:
             if lowest_offer
             else "No retailer offers available."
         ),
-        "disclosure": RADAR_DISCLOSURE,
+        "disclosure": disclosure,
     }
+
+
+def get_price_radar_for_product(
+    product: Dict[str, Any],
+    *,
+    offer_repo: Optional[OfferRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
+    preloaded_entry: Any = _UNSET,
+    preloaded_quarantined: Any = _UNSET,
+    disclosure: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build exact-variant cross-retailer comparison data via `OfferRepository`."""
+    repos: Optional[RepositoryContainer] = None
+    if preloaded_entry is _UNSET or disclosure is None:
+        repos = resolve_repositories(repositories, offer_repo=offer_repo)
+
+    entry = (
+        repos.offers.get_variant_offers(product["id"])
+        if preloaded_entry is _UNSET and repos is not None
+        else preloaded_entry
+    )
+    if entry is None:
+        if preloaded_quarantined is _UNSET:
+            if repos is None:
+                repos = resolve_repositories(repositories, offer_repo=offer_repo)
+            quarantined = repos.offers.get_quarantined_entry(product["id"])
+        else:
+            quarantined = preloaded_quarantined
+    else:
+        quarantined = None
+
+    resolved_disclosure = disclosure if disclosure is not None else repos.offers.get_disclosure()  # type: ignore[union-attr]
+    return build_price_radar_response(product, entry, quarantined, resolved_disclosure)
 
 
 def list_price_radar_highlights(
     category_id: Optional[str] = None,
     query: Optional[str] = None,
+    *,
+    product_repo: Optional[ProductRepository] = None,
+    offer_repo: Optional[OfferRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
 ) -> Dict[str, Any]:
-    """Return all active (non-quarantined) products with Price Radar data, sorted by savings."""
+    """Return all active (non-quarantined) products with Price Radar data using batch repo reads."""
+    repos = resolve_repositories(repositories, product_repo=product_repo, offer_repo=offer_repo)
+    active_entries = repos.offers.list_active_variant_entries()
+    disclosure = repos.offers.get_disclosure()
+
+    if not active_entries:
+        prod_meta = repos.products.get_metadata()
+        return {
+            "items": [],
+            "total": 0,
+            "total_catalog_covered": 0,
+            "quarantined_count": repos.offers.count_quarantined_variants(),
+            "total_catalog_size": repos.products.count(),
+            "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
+            "data_origin": prod_meta.get("data_origin", "demo"),
+            "disclosure": disclosure,
+        }
+
+    pids = [entry["product_id"] for entry in active_entries]
+    products_by_id = repos.products.get_by_ids(pids)
+
     q = (query or "").strip().lower()
     items: List[Dict[str, Any]] = []
 
-    for pid in DEMO_PRICE_RADAR:
-        prod = get_product_by_id(pid)
+    for entry in active_entries:
+        pid = entry["product_id"]
+        prod = products_by_id.get(pid)
         if not prod:
             continue
         if category_id and prod["category"] != category_id:
             continue
-        radar = get_price_radar_for_product(prod)
+        radar = build_price_radar_response(prod, entry, None, disclosure)
         if not radar["has_radar_data"] or radar.get("is_quarantined"):
             continue
         if q:
@@ -175,13 +236,14 @@ def list_price_radar_highlights(
         })
 
     items.sort(key=lambda x: (-x["radar"]["potential_savings"], -x["product"]["rating"]))
+    prod_meta = repos.products.get_metadata()
     return {
         "items": items,
         "total": len(items),
-        "total_catalog_covered": len(DEMO_PRICE_RADAR),
-        "quarantined_count": len(QUARANTINED_PRICE_RADAR),
-        "total_catalog_size": len(PRODUCTS),
-        "is_demo_data": True,
-        "data_origin": "demo",
-        "disclosure": RADAR_DISCLOSURE,
+        "total_catalog_covered": repos.offers.count_active_variants(),
+        "quarantined_count": repos.offers.count_quarantined_variants(),
+        "total_catalog_size": repos.products.count(),
+        "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
+        "data_origin": prod_meta.get("data_origin", "demo"),
+        "disclosure": disclosure,
     }

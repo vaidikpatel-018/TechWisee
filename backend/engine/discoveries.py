@@ -1,8 +1,8 @@
 """
-TechWisee Today's Tech Discoveries Engine.
+TechWisee Today's Tech Discoveries Engine (Step 3 Repository-Backed).
 
-Deterministically curates a balanced discovery showcase from the existing catalog
-across four editorial lenses:
+Deterministically curates a balanced discovery showcase using batch repository
+retrievals across products, exact-variant retailer offers, and historical price series:
 - Popular picks (high ratings and review depth across categories)
 - Good-value picks (strong capability relative to INR reference price)
 - Interesting discoveries (modular, specialized, or standout engineering hardware)
@@ -11,11 +11,16 @@ across four editorial lenses:
 
 import math
 from statistics import median
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
-from backend.data.catalog import PRODUCTS, get_product_by_id
-from backend.data.price_history import get_price_history
 from backend.engine.price_radar import get_price_radar_for_product
+from backend.repositories import (
+    OfferRepository,
+    PriceHistoryRepository,
+    ProductRepository,
+    RepositoryContainer,
+    resolve_repositories,
+)
 
 
 INTERESTING_DISCOVERY_IDS = [
@@ -33,9 +38,10 @@ def _enrich_discovery(
     bucket: str,
     badge: str,
     reason: str,
+    radar: Dict[str, Any],
+    history_points: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    radar = get_price_radar_for_product(product)
-    has_history = len(get_price_history(product["id"])) >= 6
+    has_history = len(history_points) >= 6
     return {
         "product": product,
         "bucket": bucket,
@@ -48,13 +54,56 @@ def _enrich_discovery(
     }
 
 
-def get_todays_discoveries() -> Dict[str, Any]:
-    """Build deterministic discovery selections across editorial buckets."""
+def get_todays_discoveries(
+    *,
+    product_repo: Optional[ProductRepository] = None,
+    offer_repo: Optional[OfferRepository] = None,
+    history_repo: Optional[PriceHistoryRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
+) -> Dict[str, Any]:
+    """Build deterministic discovery selections across editorial buckets via single-batch repo queries."""
+    repos = resolve_repositories(
+        repositories,
+        product_repo=product_repo,
+        offer_repo=offer_repo,
+        history_repo=history_repo,
+    )
+    prod_meta = repos.products.get_metadata()
+    all_products = repos.products.list_all()
+    if not all_products:
+        return {
+            "featured_mix": [],
+            "buckets": {
+                "popular": [],
+                "good_value": [],
+                "discoveries": [],
+                "worth_exploring": [],
+            },
+            "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
+            "data_origin": prod_meta.get("data_origin", "demo"),
+        }
+
+    all_pids = [p["id"] for p in all_products]
+    by_id = {p["id"]: p for p in all_products}
+    offer_entries = repos.offers.get_offers_by_product_ids(all_pids)
+    histories_by_pid = repos.price_history.get_histories_by_product_ids(all_pids)
+    disclosure = repos.offers.get_disclosure()
+
+    radar_by_pid: Dict[str, Dict[str, Any]] = {
+        p["id"]: get_price_radar_for_product(
+            p,
+            preloaded_entry=offer_entries.get(p["id"]),
+            preloaded_quarantined=None,
+            disclosure=disclosure,
+        )
+        for p in all_products
+    }
+
     used_ids: Set[str] = set()
 
     # 1. Popular picks: top score across distinct categories
     popular_ranked = sorted(
-        PRODUCTS,
+        all_products,
         key=lambda p: (-(p["rating"] * math.log1p(p["review_count"])), -p["rating"], p["price"]),
     )
     popular: List[Dict[str, Any]] = []
@@ -70,6 +119,8 @@ def get_todays_discoveries() -> Dict[str, Any]:
                 "popular",
                 "Popular Pick",
                 f"Rated {p['rating']}/5 across {p['review_count']} reference reviews in {p['category']}.",
+                radar_by_pid[p["id"]],
+                histories_by_pid.get(p["id"], []),
             )
         )
         if len(popular) == 4:
@@ -77,12 +128,12 @@ def get_todays_discoveries() -> Dict[str, Any]:
 
     # 2. Good value picks: <= category median price, high rating, distinct categories
     by_cat_prices: Dict[str, List[int]] = {}
-    for p in PRODUCTS:
+    for p in all_products:
         by_cat_prices.setdefault(p["category"], []).append(p["price"])
     cat_medians = {c: median(vals) for c, vals in by_cat_prices.items()}
 
     value_candidates = [
-        p for p in PRODUCTS
+        p for p in all_products
         if p["id"] not in used_ids and p["price"] <= cat_medians[p["category"]] and p["rating"] >= 4.5
     ]
     value_candidates.sort(
@@ -101,6 +152,8 @@ def get_todays_discoveries() -> Dict[str, Any]:
                 "good_value",
                 "Good Value",
                 p["highlights"][0] if p.get("highlights") else "Strong real-world specs below category median price.",
+                radar_by_pid[p["id"]],
+                histories_by_pid.get(p["id"], []),
             )
         )
         if len(good_value) == 4:
@@ -109,30 +162,40 @@ def get_todays_discoveries() -> Dict[str, Any]:
     # 3. Interesting discoveries: standout engineering or niche strengths
     discoveries: List[Dict[str, Any]] = []
     for pid, note in INTERESTING_DISCOVERY_IDS:
-        p = get_product_by_id(pid)
+        p = by_id.get(pid)
         if not p or p["id"] in used_ids:
             continue
         used_ids.add(p["id"])
-        discoveries.append(_enrich_discovery(p, "discoveries", "Interesting Find", note))
+        discoveries.append(
+            _enrich_discovery(
+                p,
+                "discoveries",
+                "Interesting Find",
+                note,
+                radar_by_pid[p["id"]],
+                histories_by_pid.get(p["id"], []),
+            )
+        )
         if len(discoveries) == 4:
             break
 
     # 4. Worth exploring: products with Price Radar savings or price history in remaining items
-    explore_candidates = [p for p in PRODUCTS if p["id"] not in used_ids and p["rating"] >= 4.6]
+    explore_candidates = [p for p in all_products if p["id"] not in used_ids and p["rating"] >= 4.6]
     worth_exploring: List[Dict[str, Any]] = []
     explore_cats: Set[str] = set()
     for p in sorted(
         explore_candidates,
         key=lambda item: (
-            -(get_price_radar_for_product(item)["potential_savings"]),
-            -(1 if len(get_price_history(item["id"])) >= 6 else 0),
+            -(radar_by_pid[item["id"]]["potential_savings"]),
+            -(1 if len(histories_by_pid.get(item["id"], [])) >= 6 else 0),
             -item["rating"],
         ),
     ):
         if p["category"] in explore_cats:
             continue
-        radar = get_price_radar_for_product(p)
-        if not radar["has_radar_data"] and len(get_price_history(p["id"])) < 6:
+        radar = radar_by_pid[p["id"]]
+        hist_pts = histories_by_pid.get(p["id"], [])
+        if not radar["has_radar_data"] and len(hist_pts) < 6:
             continue
         explore_cats.add(p["category"])
         used_ids.add(p["id"])
@@ -141,7 +204,16 @@ def get_todays_discoveries() -> Dict[str, Any]:
             if radar["has_radar_data"]
             else "Includes 12-month reference price history for Best Time to Buy."
         )
-        worth_exploring.append(_enrich_discovery(p, "worth_exploring", "Worth Exploring", reason))
+        worth_exploring.append(
+            _enrich_discovery(
+                p,
+                "worth_exploring",
+                "Worth Exploring",
+                reason,
+                radar,
+                hist_pts,
+            )
+        )
         if len(worth_exploring) == 4:
             break
 
@@ -160,6 +232,6 @@ def get_todays_discoveries() -> Dict[str, Any]:
             "discoveries": discoveries,
             "worth_exploring": worth_exploring,
         },
-        "is_demo_data": True,
-        "data_origin": "demo",
+        "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
+        "data_origin": prod_meta.get("data_origin", "demo"),
     }

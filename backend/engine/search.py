@@ -14,8 +14,12 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.categories.registry import CATEGORIES
-from backend.data.catalog import PRODUCTS, get_products_by_category
-from backend.data.price_radar import get_radar_entry
+from backend.repositories import (
+    OfferRepository,
+    ProductRepository,
+    RepositoryContainer,
+    resolve_repositories,
+)
 
 
 SUGGESTED_QUERIES: List[Dict[str, str]] = [
@@ -224,9 +228,13 @@ def _score_product(product: Dict[str, Any], raw_query: str) -> Tuple[float, str,
     return (total_score, tier, hint)
 
 
-def _with_search_meta(product: Dict[str, Any], tier: str) -> Dict[str, Any]:
-    radar = get_radar_entry(product["id"])
-    lowest_radar_price = min((o["price"] for o in radar["offers"]), default=None) if radar else None
+def _with_search_meta(
+    product: Dict[str, Any],
+    tier: str,
+    radar: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    offers = radar.get("offers", []) if radar else []
+    lowest_radar_price = min((o["price"] for o in offers), default=None) if offers else None
     return {
         **product,
         "match_tier": tier,
@@ -252,38 +260,51 @@ def search_catalog(
     query: str = "",
     category_id: Optional[str] = None,
     max_price: Optional[int] = None,
+    *,
+    product_repo: Optional[ProductRepository] = None,
+    offer_repo: Optional[OfferRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
 ) -> Dict[str, Any]:
     """
-    Perform structured catalog search returning:
-    - exact_matches (exact, model-number, partial, and fuzzy matches ranked exact-first)
-    - similar_in_category (products from the same category as the top match)
-    - cross_brand_alternatives (other brands in the same category)
-    - personalization_prompt (contextual invitation to use Find My Match)
-    - suggested_queries & typo hints
+    Perform structured catalog search backed by `ProductRepository` & `OfferRepository`.
+    Uses batch offer lookup instead of per-product N+1 queries.
     """
+    repos = resolve_repositories(repositories, product_repo=product_repo, offer_repo=offer_repo)
+    prod_meta = repos.products.get_metadata()
+    is_demo = bool(prod_meta.get("is_demo_data", True))
+    data_origin = prod_meta.get("data_origin", "demo")
+
     q = (query or "").strip()
-    pool = get_products_by_category(category_id) if (category_id and category_id in CATEGORIES) else list(PRODUCTS)
-    if max_price is not None:
-        pool = [p for p in pool if p["price"] <= max_price]
+    valid_category = bool(category_id and category_id in CATEGORIES)
+    pool = (
+        repos.products.list_by_category(category_id, max_price=max_price)  # type: ignore[arg-type]
+        if valid_category
+        else repos.products.list_all(max_price=max_price)
+    )
 
     if not q:
         popular = sorted(pool, key=lambda p: (-p["rating"], -p["review_count"]))[:12]
+        offer_map = (
+            repos.offers.get_offers_by_product_ids([p["id"] for p in popular])
+            if popular
+            else {}
+        )
         return {
             "query": "",
-            "exact_matches": [_with_search_meta(p, "popular") for p in popular],
+            "exact_matches": [_with_search_meta(p, "popular", offer_map.get(p["id"])) for p in popular],
             "similar_in_category": [],
             "cross_brand_alternatives": [],
-            "primary_category": category_id if category_id in CATEGORIES else None,
+            "primary_category": category_id if valid_category else None,
             "did_you_mean": None,
             "personalization_prompt": (
                 {
                     "category_id": category_id,
-                    "category_name": CATEGORIES[category_id]["name"],
-                    "title": f"Personalize {CATEGORIES[category_id]['name']} picks",
-                    "description": f"Answer a few quick questions to filter {CATEGORIES[category_id]['name']} by your exact workflow and budget.",
+                    "category_name": CATEGORIES[category_id]["name"],  # type: ignore[index]
+                    "title": f"Personalize {CATEGORIES[category_id]['name']} picks",  # type: ignore[index]
+                    "description": f"Answer a few quick questions to filter {CATEGORIES[category_id]['name']} by your exact workflow and budget.",  # type: ignore[index]
                     "cta_label": "Find My Match",
                 }
-                if category_id and category_id in CATEGORIES
+                if valid_category
                 else {
                     "category_id": None,
                     "category_name": "Electronics",
@@ -294,8 +315,8 @@ def search_catalog(
             ),
             "suggested_queries": SUGGESTED_QUERIES,
             "total_matches": len(popular),
-            "is_demo_data": True,
-            "data_origin": "demo",
+            "is_demo_data": is_demo,
+            "data_origin": data_origin,
         }
 
     scored_items: List[Tuple[float, str, Optional[str], Dict[str, Any]]] = []
@@ -306,8 +327,6 @@ def search_catalog(
 
     scored_items.sort(key=lambda item: (-item[0], -item[3]["rating"], -item[3]["review_count"]))
 
-    # When exact name/model matches exist, filter out weak cross-category partial matches
-    # (e.g. "iPhone 16 Pro" matching a laptop via "16 GB RAM" + "Pro")
     if scored_items and scored_items[0][1] == "exact":
         top_cat = scored_items[0][3]["category"]
         scored_items = [
@@ -316,57 +335,76 @@ def search_catalog(
             or (item[3]["category"] == top_cat and item[0] >= 180.0)
         ]
 
-    exact_matches = [_with_search_meta(item[3], item[1]) for item in scored_items[:12]]
-    matched_ids = {p["id"] for p in exact_matches}
+    top_scored = scored_items[:12]
+    matched_ids = {item[3]["id"] for item in top_scored}
 
-    # Determine did_you_mean hint when results relied on fuzzy spelling correction
     did_you_mean: Optional[str] = None
     if scored_items and all(item[1] == "fuzzy" for item in scored_items[:3]):
         hints = [item[2] for item in scored_items if item[2]]
         if hints:
             did_you_mean = hints[0]
 
-    # Similar products in the same category + cross-brand alternatives
-    similar_in_category: List[Dict[str, Any]] = []
-    cross_brand_alternatives: List[Dict[str, Any]] = []
-    primary_cat_id: Optional[str] = category_id if category_id in CATEGORIES else None
+    similar_raw: List[Dict[str, Any]] = []
+    other_brand_raw: List[Dict[str, Any]] = []
+    primary_cat_id: Optional[str] = category_id if valid_category else None
 
-    if exact_matches:
-        anchor = exact_matches[0]
+    if top_scored:
+        anchor = top_scored[0][3]
         primary_cat_id = anchor["category"]
         anchor_price = anchor["price"]
         anchor_brand = anchor["brand"]
 
-        cat_peers = [p for p in get_products_by_category(primary_cat_id) if p["id"] not in matched_ids]
-        if max_price is not None:
-            cat_peers = [p for p in cat_peers if p["price"] <= max_price]
+        cat_source = (
+            pool
+            if valid_category
+            else repos.products.list_by_category(primary_cat_id, max_price=max_price)
+        )
+        cat_peers = [p for p in cat_source if p["id"] not in matched_ids]
 
-        # Score peers by price closeness + rating quality
         def _peer_rank(peer: Dict[str, Any]) -> float:
             price_diff_ratio = abs(peer["price"] - anchor_price) / max(anchor_price, 1)
             return (peer["rating"] * 2.0) - (price_diff_ratio * 3.5)
 
         ranked_peers = sorted(cat_peers, key=_peer_rank, reverse=True)
-        similar_in_category = [_with_search_meta(p, "similar") for p in ranked_peers[:4]]
+        similar_raw = ranked_peers[:4]
 
-        similar_ids = {p["id"] for p in similar_in_category}
+        similar_ids = {p["id"] for p in similar_raw}
         other_brands = [
             p
             for p in ranked_peers
             if p["brand"].lower() != anchor_brand.lower() and p["id"] not in similar_ids
         ]
-        # If all non-similar peers were exhausted, allow other-brand items from ranked_peers too
         if len(other_brands) < 3:
             other_brands = [p for p in ranked_peers if p["brand"].lower() != anchor_brand.lower()]
-        cross_brand_alternatives = [_with_search_meta(p, "alternative_brand") for p in other_brands[:4]]
+        other_brand_raw = other_brands[:4]
 
     elif not primary_cat_id:
-        # Check if query resembles a category name via fuzzy ratio for helpful empty-state prompt
         q_low = _norm(q)
         for alias, cid in CATEGORY_ALIASES.items():
             if SequenceMatcher(None, q_low, alias).ratio() >= 0.72:
                 primary_cat_id = cid
                 break
+
+    # Single batch offer lookup across all returned search matches & peer strips
+    all_out_ids = (
+        [item[3]["id"] for item in top_scored]
+        + [p["id"] for p in similar_raw]
+        + [p["id"] for p in other_brand_raw]
+    )
+    radar_map = repos.offers.get_offers_by_product_ids(all_out_ids) if all_out_ids else {}
+
+    exact_matches = [
+        _with_search_meta(item[3], item[1], radar_map.get(item[3]["id"]))
+        for item in top_scored
+    ]
+    similar_in_category = [
+        _with_search_meta(p, "similar", radar_map.get(p["id"]))
+        for p in similar_raw
+    ]
+    cross_brand_alternatives = [
+        _with_search_meta(p, "alternative_brand", radar_map.get(p["id"]))
+        for p in other_brand_raw
+    ]
 
     cat_meta = CATEGORIES.get(primary_cat_id) if primary_cat_id else None
     personalization_prompt = (
@@ -399,6 +437,6 @@ def search_catalog(
         "personalization_prompt": personalization_prompt,
         "suggested_queries": SUGGESTED_QUERIES,
         "total_matches": len(scored_items),
-        "is_demo_data": True,
-        "data_origin": "demo",
+        "is_demo_data": is_demo,
+        "data_origin": data_origin,
     }

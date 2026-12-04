@@ -323,8 +323,8 @@ class TechWiseeEngineTests(unittest.TestCase):
 
     def test_comparison_refinements_multi_category_sentinels_and_edge_cases(self):
         from copy import deepcopy
-        from unittest.mock import patch
         from backend.data.catalog import get_product_by_id
+        from backend.repositories import InMemoryProductRepository
 
         # 1. Laptop comparison includes prioritized specs, storage TB formatting, upgradeability, verdict pillars, and plain drawbacks
         lap_comp = compare_products("lap-air-m3-13", "lap-nitro-v15")
@@ -386,22 +386,31 @@ class TechWiseeEngineTests(unittest.TestCase):
         self.assertEqual(cam_ibis["value_a"], "Not equipped")
         self.assertEqual(cam_ibis["winner"], "b")
 
-        # 3. Missing specifications & insufficient data handling
+        # 3. Missing specifications & insufficient data handling via injected repository
         sparse_a = deepcopy(get_product_by_id("lap-air-m3-13"))
         sparse_b = deepcopy(get_product_by_id("lap-zenbook-14"))
-        sparse_b["specs"]["ram_gb"] = None  # One product missing RAM
-        for k in ("gpu_label", "gpu_score", "storage_gb", "display_label", "display_score", "refresh_hz", "battery_hours", "weight_kg", "is_upgradeable"):
-            sparse_a["specs"][k] = None
-            sparse_b["specs"][k] = None
+        sparse_b["objective_specs"]["ram_gb"] = None
+        sparse_b["spec_field_states"]["ram_gb"] = "missing"
+        sparse_b["specs"]["ram_gb"] = None
+        for k in ("gpu", "storage_gb", "display_label", "refresh_hz", "battery_hours", "weight_kg", "is_upgradeable"):
+            for rec in (sparse_a, sparse_b):
+                rec["objective_specs"][k] = None
+                rec["spec_field_states"][k] = "missing"
+        for k in ("gpu_score", "display_score"):
+            for rec in (sparse_a, sparse_b):
+                rec["evaluations"]["scores"][k] = None
+                if k in rec["evaluations"]["metrics"]:
+                    rec["evaluations"]["metrics"][k]["value"] = None
+                    rec["evaluations"]["metrics"][k]["status"] = "missing"
 
-        with patch("backend.engine.comparator.get_product_by_id", side_effect=lambda pid: sparse_a if pid == "lap-air-m3-13" else sparse_b):
-            sparse_comp = compare_products("lap-air-m3-13", "lap-zenbook-14")
-            sparse_keys = [r["key"] for r in sparse_comp["rows"]]
-            self.assertNotIn("storage_gb", sparse_keys)  # Missing on both -> omitted cleanly
-            ram_sparse = next(r for r in sparse_comp["rows"] if r["key"] == "ram_gb")
-            self.assertEqual(ram_sparse["value_b"], "Not specified")
-            self.assertEqual(ram_sparse["winner"], "tie")
-            self.assertIsNotNone(sparse_comp["verdict"]["insufficient_info"])
+        sparse_repo = InMemoryProductRepository([sparse_a, sparse_b])
+        sparse_comp = compare_products("lap-air-m3-13", "lap-zenbook-14", product_repo=sparse_repo)
+        sparse_keys = [r["key"] for r in sparse_comp["rows"]]
+        self.assertNotIn("storage_gb", sparse_keys)  # Missing on both -> omitted cleanly
+        ram_sparse = next(r for r in sparse_comp["rows"] if r["key"] == "ram_gb")
+        self.assertEqual(ram_sparse["value_b"], "Not specified")
+        self.assertEqual(ram_sparse["winner"], "tie")
+        self.assertIsNotNone(sparse_comp["verdict"]["insufficient_info"])
 
     def test_step1_catalog_trust_metadata_and_126_ids_preserved(self):
         self.assertEqual(len(PRODUCTS), 126)

@@ -23,7 +23,10 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from backend.categories.registry import CATEGORIES
 from backend.engine.price_radar import get_price_radar_for_product
+from backend.repositories import OfferRepository, RepositoryContainer
 from backend.utils import format_inr
+
+_UNSET = object()
 
 NO_BUDGET_LIMIT = 9999999
 
@@ -214,6 +217,10 @@ def resolve_effective_price(
     *,
     as_of_date: Optional[Union[date, datetime, str]] = None,
     config: BudgetPolicyConfig = DEFAULT_BUDGET_POLICY,
+    radar_entry: Any = _UNSET,
+    offer_repo: Optional[OfferRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
+    radar_disclosure: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Resolve candidate pricing cleanly while honoring verification & staleness gates:
@@ -229,11 +236,21 @@ def resolve_effective_price(
     ref_today = _parse_iso_date(as_of_date) or datetime.now(timezone.utc).date()
 
     embedded_radar = product.get("price_radar")
-    radar = (
-        embedded_radar
-        if isinstance(embedded_radar, dict) and "offers" in embedded_radar
-        else get_price_radar_for_product(product)
-    )
+    if isinstance(embedded_radar, dict) and "offers" in embedded_radar:
+        radar = embedded_radar
+    elif radar_entry is not _UNSET:
+        radar = get_price_radar_for_product(
+            product,
+            preloaded_entry=radar_entry,
+            preloaded_quarantined=None,
+            disclosure=radar_disclosure or "",
+        )
+    else:
+        radar = get_price_radar_for_product(
+            product,
+            offer_repo=offer_repo,
+            repositories=repositories,
+        )
 
     stale_offers: List[Dict[str, Any]] = []
     verified_live_offers: List[Tuple[float, Dict[str, Any]]] = []

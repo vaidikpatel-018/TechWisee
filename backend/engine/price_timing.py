@@ -18,10 +18,14 @@ Rules:
 
 from calendar import month_name
 from datetime import date
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import numpy as np
 
-from backend.data.price_history import PricePoint, get_price_history, get_quarantined_price_history
+from backend.repositories import (
+    PriceHistoryRepository,
+    RepositoryContainer,
+    resolve_repositories,
+)
 from backend.utils import format_inr
 
 MIN_HISTORY_POINTS = 6
@@ -119,7 +123,7 @@ def _format_discount_months(months: List[int]) -> str:
 
 def _analyze_product_history(
     product: Dict[str, Any],
-    history: List[PricePoint],
+    history: List[Dict[str, Any]],
     seasonal: Dict[str, Any],
     today: date,
 ) -> Dict[str, Any]:
@@ -169,10 +173,14 @@ def _analyze_product_history(
 
     confidence = "High" if len(history) >= 10 else "Medium"
 
+    first_pt = history[0] if history else {}
+    data_origin = str(first_pt.get("data_origin") or product.get("data_origin") or "demo")
+    is_demo = bool(product.get("is_demo", data_origin == "demo"))
+
     return {
         "has_sufficient_history": True,
         "prediction_scope": "product_history",
-        "scope_label": "Product Price History Analysis (Demo)",
+        "scope_label": "Product Price History Analysis (Demo)" if is_demo else "Product Price History Analysis",
         "status_message": None,
         "expected_discount_period": expected_period,
         "suggested_action": action,
@@ -180,8 +188,8 @@ def _analyze_product_history(
         "confidence": confidence,
         "general_seasonal_period": seasonal["window_label"],
         "is_forecast_ml": False,
-        "is_demo_data": True,
-        "data_origin": "demo",
+        "is_demo_data": is_demo,
+        "data_origin": data_origin,
         "is_history_quarantined": False,
         "quarantine_reason": None,
         "history_summary": {
@@ -196,9 +204,13 @@ def _analyze_product_history(
 def predict_best_time_to_buy(
     product: Dict[str, Any],
     current_date: date | None = None,
+    *,
+    history_repo: Optional[PriceHistoryRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
+    preloaded_history: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
-    Predict best buying window and suggested action for a product.
+    Predict best buying window and suggested action for a product via `PriceHistoryRepository`.
     Clearly separates product-specific history from general seasonal expectations.
     """
     today = current_date or date.today()
@@ -212,12 +224,23 @@ def predict_best_time_to_buy(
         },
     )
 
-    history = get_price_history(product["id"])
+    repos = (
+        resolve_repositories(repositories, history_repo=history_repo)
+        if preloaded_history is None
+        else None
+    )
+    history = (
+        list(preloaded_history)
+        if preloaded_history is not None
+        else repos.price_history.get_history(product["id"])  # type: ignore[union-attr]
+    )
 
     if len(history) >= MIN_HISTORY_POINTS:
         return _analyze_product_history(product, history, seasonal, today)
 
-    quarantined = get_quarantined_price_history(product["id"])
+    if repos is None:
+        repos = resolve_repositories(repositories, history_repo=history_repo)
+    quarantined = repos.price_history.get_quarantined_history(product["id"])
     quarantine_note = (
         " Existing demo price history for this model is quarantined because its exact variant configuration could not be established."
         if quarantined

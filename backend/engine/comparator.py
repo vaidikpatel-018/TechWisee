@@ -9,8 +9,8 @@ grounded strictly in recorded catalogue data.
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from backend.categories.registry import CATEGORIES
-from backend.data.catalog import get_product_by_id
 from backend.data.compat import get_field_state, get_spec_or_eval
+from backend.repositories import ProductRepository, RepositoryContainer, resolve_repositories
 from backend.utils import format_inr
 
 
@@ -665,9 +665,14 @@ def compare_products(
     product_a_id: str,
     product_b_id: str,
     user_answers: Optional[Dict[str, Any]] = None,
+    *,
+    product_repo: Optional[ProductRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
 ) -> Dict[str, Any]:
-    prod_a = get_product_by_id(product_a_id)
-    prod_b = get_product_by_id(product_b_id)
+    repos = resolve_repositories(repositories, product_repo=product_repo)
+    fetched = repos.products.get_by_ids([product_a_id, product_b_id])
+    prod_a = fetched.get(product_a_id)
+    prod_b = fetched.get(product_b_id)
     if not prod_a or not prod_b:
         raise ValueError("One or both product IDs were not found.")
     if prod_a["category"] != prod_b["category"]:

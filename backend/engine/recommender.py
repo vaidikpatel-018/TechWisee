@@ -19,7 +19,6 @@ adjustment, and grounded human-friendly explanations:
 from typing import Any, Dict, List, Optional
 
 from backend.categories.registry import CATEGORIES
-from backend.data.catalog import get_products_by_category
 from backend.engine.budget_policy import (
     compute_budget_tradeoff_adjustment,
     resolve_budget_target,
@@ -34,6 +33,12 @@ from backend.engine.utility_model import (
     compute_dynamic_weights,
     score_candidate,
 )
+from backend.repositories import (
+    OfferRepository,
+    ProductRepository,
+    RepositoryContainer,
+    resolve_repositories,
+)
 
 
 def recommend_products(
@@ -46,12 +51,21 @@ def recommend_products(
     allow_budget_violation_preview: bool = False,
     as_of_date: Optional[Any] = None,
     candidate_products: Optional[List[Dict[str, Any]]] = None,
+    product_repo: Optional[ProductRepository] = None,
+    offer_repo: Optional[OfferRepository] = None,
+    repositories: Optional[RepositoryContainer] = None,
 ) -> Dict[str, Any]:
     """
     Generate capability-filtered, suitability-ranked electronics recommendations.
     """
     if category_id not in CATEGORIES:
         raise ValueError(f"Unknown category: {category_id}")
+
+    repos = resolve_repositories(
+        repositories,
+        product_repo=product_repo,
+        offer_repo=offer_repo,
+    )
 
     flags = dict(mandatory_flags or {})
     if "budget" not in flags:
@@ -64,7 +78,7 @@ def recommend_products(
     products = (
         list(candidate_products)
         if candidate_products is not None
-        else get_products_by_category(category_id)
+        else repos.products.list_by_category(category_id)
     )
     weights = compute_dynamic_weights(category_id, answers)
 
@@ -97,7 +111,18 @@ def recommend_products(
             },
         }
 
-    price_map = {p["id"]: resolve_effective_price(p, as_of_date=as_of_date) for p in products}
+    # Batch-fetch active offers once to prevent N+1 OfferRepository lookups
+    offer_entries = repos.offers.get_offers_by_product_ids([p["id"] for p in products])
+    radar_disclosure = repos.offers.get_disclosure()
+    price_map = {
+        p["id"]: resolve_effective_price(
+            p,
+            as_of_date=as_of_date,
+            radar_entry=offer_entries.get(p["id"]),
+            radar_disclosure=radar_disclosure,
+        )
+        for p in products
+    }
     constraints = extract_constraints(category_id, answers, flags, budget_info)
     eval_result = evaluate_constraints(products, price_map, constraints)
     passed_products = eval_result["passed_products"]
