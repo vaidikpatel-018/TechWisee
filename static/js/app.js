@@ -69,7 +69,10 @@ function getFocusableElements(container) {
 function captureModalOpener(explicitEl = null) {
   let el = explicitEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   if (el && searchEl.contains(el)) {
-    el = searchOpenerEl && searchOpenerEl.isConnected ? searchOpenerEl : document.querySelector('.search-trigger');
+    el =
+      searchOpenerEl && searchOpenerEl.isConnected
+        ? searchOpenerEl
+        : document.getElementById('hero-search-input');
   }
   modalOpenerEl = el;
   modalOpenerFallback = null;
@@ -271,14 +274,6 @@ function renderHeader() {
       </nav>
 
       <div class="nav-actions">
-        <button type="button" class="search-trigger" data-action="open-search" title="Quick search (Ctrl+K)">
-          ${icon('search', 15)}
-          <span>Search products...</span>
-          <span class="search-kbd">Ctrl K</span>
-        </button>
-        <button type="button" class="icon-btn mobile-search-btn" data-action="open-search" aria-label="Search products">
-          ${icon('search', 17)}
-        </button>
         <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">
           ${icon(store.theme === 'dark' ? 'sun' : 'moon', 17)}
         </button>

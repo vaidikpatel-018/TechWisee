@@ -276,13 +276,13 @@ export function renderLanding() {
 
     <section class="section" id="explore-categories">
       <div class="container">
-        <div class="section-header">
+        <div class="section-header explore-categories-header">
           <div>
             <span class="eyebrow"><span class="dot"></span> All ${store.categories.length} Categories</span>
             <h2 class="section-title">Explore Categories</h2>
           </div>
-          <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
-            <p class="section-desc">Browse every hardware category—each backed by tailored specs, comparisons, and adaptive guidance.</p>
+          <div class="explore-categories-header-aside">
+            <p class="section-desc">Explore the technology that fits your world. Find products, compare specifications and discover what works for you.</p>
             <button type="button" class="btn btn-secondary" data-action="go-categories">
               Open Directory ${icon('chevron-right', 16)}
             </button>
@@ -302,21 +302,21 @@ export function renderLanding() {
               : store.categories
                   .map(
                     (cat) => `
-              <button type="button" class="cat-editorial-card" data-action="browse-category" data-category="${escapeHtml(cat.id)}">
-                <div class="cat-editorial-media">
-                  <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
-                </div>
-                <div class="cat-editorial-body">
-                  <div class="cat-tile-top">
-                    <span class="cat-editorial-name">${escapeHtml(cat.name)}</span>
-                    <span style="color:var(--ink-muted);">${icon(cat.icon, 17)}</span>
-                  </div>
-                  <div class="cat-editorial-tagline">${escapeHtml(cat.tagline)}</div>
-                  <div class="cat-editorial-meta">
-                    <span>Specs &amp; Price Radar</span>
-                    <span class="cat-editorial-go">Explore ${icon('arrow-right', 13)}</span>
-                  </div>
-                </div>
+              <button
+                type="button"
+                class="cat-editorial-card"
+                data-action="browse-category"
+                data-category="${escapeHtml(cat.id)}"
+              >
+                <span class="cat-editorial-top">
+                  <span class="cat-editorial-icon" aria-hidden="true">${icon(cat.icon, 21)}</span>
+                  <span class="cat-editorial-arrow" aria-hidden="true">${icon('arrow-right', 16)}</span>
+                </span>
+                <span class="cat-editorial-body">
+                  <span class="cat-editorial-name">${escapeHtml(cat.name)}</span>
+                  <span class="cat-editorial-tagline">${escapeHtml(cat.tagline || cat.description || '')}</span>
+                </span>
+                <span class="cat-editorial-meta">Specs &amp; Price Radar</span>
               </button>
             `
                   )
