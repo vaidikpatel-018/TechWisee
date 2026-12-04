@@ -10,6 +10,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from backend.categories.registry import CATEGORIES
 from backend.data.catalog import get_product_by_id
+from backend.data.compat import get_field_state, get_spec_or_eval
 from backend.utils import format_inr
 
 
@@ -22,24 +23,44 @@ def _is_wired_only_headphone(product: Dict[str, Any]) -> bool:
     """Return True when a headphone is strictly wired with no wireless mode."""
     if product.get("category") != "headphones":
         return False
+    caps = product.get("capabilities") or {}
+    if "is_wired" in caps or "is_wireless" in caps:
+        return bool(caps.get("is_wired")) and not bool(caps.get("is_wireless"))
     specs = product.get("specs") or {}
     return bool(specs.get("is_wired")) and not bool(specs.get("is_wireless"))
 
 
 def _is_ac_powered_speaker(product: Dict[str, Any]) -> bool:
-    """Return True when a speaker has zero battery and is not portable."""
+    """Return True when a speaker runs on AC power without an internal battery."""
     if product.get("category") != "speakers":
         return False
+    caps = product.get("capabilities") or {}
+    if "is_battery_powered" in caps:
+        return caps.get("is_battery_powered") is False
     specs = product.get("specs") or {}
     speaker_type = str(specs.get("speaker_type") or "").lower()
-    return specs.get("battery_hours") == 0 and "portable" not in speaker_type
+    return (specs.get("battery_hours") == 0 or specs.get("battery_hours") is None) and "portable" not in speaker_type
 
 
-def _is_non_numeric_sentinel(product: Dict[str, Any], key: str, raw_val: Any) -> bool:
-    """Identify domain sentinel values that must not be numerically compared as real specs."""
-    if _is_wired_only_headphone(product) and key == "battery_hours" and raw_val == 99:
+def _has_inapplicable_microphone(product: Dict[str, Any], raw_val: Any = None) -> bool:
+    """Return True when a wired headphone lacks a built-in microphone."""
+    if product.get("category") != "headphones":
+        return False
+    caps = product.get("capabilities") or {}
+    if caps.get("has_microphone") is False:
         return True
-    if _is_ac_powered_speaker(product) and key == "battery_hours" and raw_val == 0:
+    return _is_wired_only_headphone(product) and (raw_val is None or raw_val == 0)
+
+
+def _is_not_applicable_field(product: Dict[str, Any], key: str, raw_val: Any = None) -> bool:
+    """Identify capability-inapplicable specs and legacy sentinels that must not be compared as numeric quantities."""
+    if get_field_state(product, key) == "not_applicable":
+        return True
+    if _is_wired_only_headphone(product) and key == "battery_hours" and (raw_val is None or raw_val == 99):
+        return True
+    if _is_wired_only_headphone(product) and key == "mic_score" and (raw_val is None or raw_val == 0):
+        return True
+    if _is_ac_powered_speaker(product) and key == "battery_hours" and (raw_val is None or raw_val == 0):
         return True
     return False
 
@@ -49,21 +70,21 @@ def _format_value(
     field: Dict[str, Any],
     product: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Format a specification value cleanly for everyday buyers, handling sentinels and missing data."""
-    if _is_missing(val):
-        return "Not specified"
-
+    """Format a specification value cleanly for everyday buyers, handling capability states and missing data."""
     key = field.get("key", "")
     cat = product.get("category") if product else None
 
     if product and _is_wired_only_headphone(product):
-        if key == "battery_hours" and val == 99:
+        if key == "battery_hours" and (val is None or val == 99):
             return "Wired — no battery required"
-        if key == "mic_score" and val == 0:
+        if key == "mic_score" and _has_inapplicable_microphone(product, val):
             return "None (wired audio only)"
 
-    if product and _is_ac_powered_speaker(product) and key == "battery_hours" and val == 0:
+    if product and _is_ac_powered_speaker(product) and key == "battery_hours" and (val is None or val == 0):
         return "AC powered — no internal battery"
+
+    if _is_missing(val):
+        return "Not specified"
 
     if cat == "monitors" and key == "usbc_pd_watts" and val == 0:
         return "Not supported"
@@ -103,15 +124,15 @@ def _format_value(
 
 
 def _resolve_numeric(product: Dict[str, Any], field: Dict[str, Any]) -> Optional[float]:
-    """Resolve comparable numeric value for a field, returning None on sentinels or missing specs."""
+    """Resolve comparable numeric value for a field, returning None on inapplicable or missing specs."""
     key = field.get("score_key") or field["key"]
-    raw_field_val = product.get("price") if field["key"] == "price" else (product.get("specs") or {}).get(field["key"])
-    if _is_missing(raw_field_val) or _is_non_numeric_sentinel(product, field["key"], raw_field_val):
+    raw_field_val = product.get("price") if field["key"] == "price" else get_spec_or_eval(product, field["key"])
+    if _is_missing(raw_field_val) or _is_not_applicable_field(product, field["key"], raw_field_val):
         return None
     if key == "price":
         price = product.get("price")
         return float(price) if isinstance(price, (int, float)) and price > 0 else None
-    val = (product.get("specs") or {}).get(key)
+    val = get_spec_or_eval(product, key)
     if isinstance(val, bool):
         return 1.0 if val else 0.0
     if isinstance(val, (int, float)):
@@ -311,8 +332,8 @@ def _compare_numeric_metric(
     threshold: float = 0.4,
 ) -> Optional[str]:
     """Return 'a', 'b', 'tie', or None if metric missing on either product."""
-    va = (prod_a.get("specs") or {}).get(key)
-    vb = (prod_b.get("specs") or {}).get(key)
+    va = get_spec_or_eval(prod_a, key)
+    vb = get_spec_or_eval(prod_b, key)
     if not isinstance(va, (int, float)) or not isinstance(vb, (int, float)):
         return None
     if abs(float(va) - float(vb)) < threshold:
@@ -663,11 +684,14 @@ def compare_products(
 
     for field in cat["comparison_fields"]:
         key = field["key"]
-        raw_a = prod_a.get("price") if key == "price" else (prod_a.get("specs") or {}).get(key)
-        raw_b = prod_b.get("price") if key == "price" else (prod_b.get("specs") or {}).get(key)
+        raw_a = prod_a.get("price") if key == "price" else get_spec_or_eval(prod_a, key)
+        raw_b = prod_b.get("price") if key == "price" else get_spec_or_eval(prod_b, key)
 
-        # Skip any field that has no recorded data on either product (prevents blank/null/invented rows)
-        if _is_missing(raw_a) and _is_missing(raw_b):
+        na_a = key != "price" and _is_not_applicable_field(prod_a, key, raw_a)
+        na_b = key != "price" and _is_not_applicable_field(prod_b, key, raw_b)
+
+        # Skip any field missing on both products unless at least one explicitly explains non-applicability
+        if _is_missing(raw_a) and _is_missing(raw_b) and not na_a and not na_b:
             continue
 
         disp_a = _format_value(raw_a, field, prod_a)
@@ -687,7 +711,14 @@ def compare_products(
         winner = "tie"
         meaningful_diff = False
 
-        if num_a is not None and num_b is not None and effective_rule in ("higher", "lower"):
+        # For Call / Mic Clarity, an equipped working mic wins over an inapplicable absent mic
+        if key == "mic_score" and na_a != na_b:
+            meaningful_diff = True
+            if na_a and isinstance(num_b, (int, float)) and num_b > 0:
+                winner = "b"
+            elif na_b and isinstance(num_a, (int, float)) and num_a > 0:
+                winner = "a"
+        elif num_a is not None and num_b is not None and effective_rule in ("higher", "lower"):
             if isinstance(raw_a, bool) and isinstance(raw_b, bool):
                 if raw_a != raw_b:
                     meaningful_diff = True

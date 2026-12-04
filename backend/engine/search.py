@@ -88,7 +88,7 @@ def _tokens(text: str) -> List[str]:
 
 def _product_searchable_fields(product: Dict[str, Any]) -> Dict[str, Any]:
     cat_obj = CATEGORIES.get(product["category"], {})
-    spec_text = " ".join(str(v) for v in product.get("specs", {}).values())
+    spec_text = " ".join(str(v) for v in product.get("specs", {}).values() if v is not None)
     highlight_text = " ".join(product.get("highlights", []))
     combined = " ".join([
         product["id"],

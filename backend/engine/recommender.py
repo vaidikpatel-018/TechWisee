@@ -23,6 +23,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 from backend.categories.registry import CATEGORIES
 from backend.data.catalog import get_products_by_category
+from backend.data.compat import extract_recommender_feature_row, get_spec_or_eval
 from backend.engine.profiler import build_tech_profile
 from backend.utils import format_inr
 
@@ -35,18 +36,7 @@ def _find_option(question: Dict[str, Any], opt_id: Any) -> Dict[str, Any] | None
 
 
 def _build_dataframe(products: List[Dict[str, Any]]) -> pd.DataFrame:
-    rows = []
-    for p in products:
-        row = {
-            "id": p["id"],
-            "brand": p["brand"],
-            "model": p["model"],
-            "price": float(p["price"]),
-            "rating": float(p["rating"]),
-        }
-        for k, v in p["specs"].items():
-            row[k] = v
-        rows.append(row)
+    rows = [extract_recommender_feature_row(p) for p in products]
     return pd.DataFrame(rows)
 
 
@@ -368,10 +358,11 @@ def _build_personalized_reasons(
 
     elif category_id == "headphones":
         reasons.append(f"{specs['form_factor']} — {specs['sound_profile']} tuning")
-        if specs["anc_score"] >= 8.8:
+        if (get_spec_or_eval(product, "anc_score") or 0) >= 8.8:
             reasons.append("High-attenuation ANC ideal for transit and busy offices")
-        if specs["battery_hours"] >= 30 and specs["is_wireless"]:
-            reasons.append(f"{specs['battery_hours']}-hour wireless playback endurance")
+        bat_hrs = get_spec_or_eval(product, "battery_hours")
+        if specs.get("is_wireless") and bat_hrs is not None and bat_hrs >= 30:
+            reasons.append(f"{bat_hrs}-hour wireless playback endurance")
 
     elif category_id == "microphones":
         reasons.append(f"{specs['capsule_type']} capsule with {specs['connection_type']} routing")

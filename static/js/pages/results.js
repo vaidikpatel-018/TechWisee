@@ -40,7 +40,7 @@ function filterAndSortItems(res) {
       ) {
         return true;
       }
-      if (p.specs && Object.values(p.specs).some((v) => String(v).toLowerCase().includes(q))) {
+      if (p.specs && Object.values(p.specs).some((v) => v !== null && v !== undefined && String(v).toLowerCase().includes(q))) {
         return true;
       }
       if (p.highlights && p.highlights.some((h) => h.toLowerCase().includes(q))) {

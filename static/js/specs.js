@@ -13,7 +13,11 @@ const SPEC_LABELS = {
   screen_in: 'Screen Size',
   size_in: 'Screen Size',
   refresh_hz: 'Refresh Rate',
+  battery_wh: 'Battery Capacity',
   battery_hours: 'Battery Life',
+  is_battery_powered: 'Battery Powered',
+  has_microphone: 'Built-in Microphone',
+  power_source: 'Power Source',
   battery_mah: 'Battery Capacity',
   weight_kg: 'Weight',
   weight_g: 'Weight',
@@ -182,20 +186,28 @@ const CARD_HIGHLIGHT_KEYS = {
   gaming: ['accessory_type', 'platform', 'connectivity'],
 };
 
-function isWiredOnlyHeadphone(allSpecs = {}) {
+function isWiredOnlyHeadphone(allSpecs = {}, product = null) {
+  const caps = product?.capabilities || {};
+  if (Object.prototype.hasOwnProperty.call(caps, 'is_wired') || Object.prototype.hasOwnProperty.call(caps, 'is_wireless')) {
+    return Boolean(caps.is_wired && !caps.is_wireless);
+  }
   return Boolean(allSpecs.is_wired && !allSpecs.is_wireless);
 }
 
-function isAcPoweredSpeaker(allSpecs = {}) {
+function isAcPoweredSpeaker(allSpecs = {}, product = null) {
+  const caps = product?.capabilities || {};
+  if (Object.prototype.hasOwnProperty.call(caps, 'is_battery_powered') && product?.category === 'speakers') {
+    return caps.is_battery_powered === false;
+  }
   return Boolean(
     allSpecs.speaker_type &&
       !String(allSpecs.speaker_type).toLowerCase().includes('portable') &&
-      Number(allSpecs.battery_hours) === 0
+      (allSpecs.battery_hours === null || Number(allSpecs.battery_hours) === 0)
   );
 }
 
-export function humanizeSpecKey(key, allSpecs = {}) {
-  if (key === 'battery_hours' && isAcPoweredSpeaker(allSpecs)) {
+export function humanizeSpecKey(key, allSpecs = {}, product = null) {
+  if (key === 'battery_hours' && isAcPoweredSpeaker(allSpecs, product)) {
     return 'Power Source';
   }
   if (SPEC_LABELS[key]) return SPEC_LABELS[key];
@@ -211,7 +223,18 @@ export function humanizeSpecKey(key, allSpecs = {}) {
     .join(' ');
 }
 
-export function formatSpecValue(key, val, allSpecs = {}, compact = false) {
+export function formatSpecValue(key, val, allSpecs = {}, compact = false, product = null) {
+  if (key === 'battery_hours' && (val === undefined || val === null || val === '')) {
+    if (isWiredOnlyHeadphone(allSpecs, product)) {
+      return compact ? 'Wired (no battery)' : 'Wired — no battery required';
+    }
+    if (isAcPoweredSpeaker(allSpecs, product)) {
+      return compact ? 'AC powered' : 'AC powered — no internal battery';
+    }
+  }
+  if (key === 'mic_score' && (val === undefined || val === null || val === '') && isWiredOnlyHeadphone(allSpecs, product)) {
+    return 'None (wired audio only)';
+  }
   if (val === undefined || val === null || val === '') return '—';
   if (typeof val === 'boolean') return val ? 'Yes' : 'No';
 
@@ -233,10 +256,10 @@ export function formatSpecValue(key, val, allSpecs = {}, compact = false) {
       return `${Number(val).toLocaleString('en-IN')} Hz`;
     case 'battery_hours': {
       const n = Number(val);
-      if (isWiredOnlyHeadphone(allSpecs) && n === 99) {
+      if (isWiredOnlyHeadphone(allSpecs, product) && n === 99) {
         return 'Wired — no battery required';
       }
-      if (n === 0 && isAcPoweredSpeaker(allSpecs)) {
+      if (n === 0 && isAcPoweredSpeaker(allSpecs, product)) {
         return compact ? 'AC powered' : 'AC powered — no internal battery';
       }
       if (n === 0) {
@@ -290,21 +313,23 @@ export function getCardSpecHighlights(product, limit = 3) {
     if (highlights.length >= limit) break;
     if (specs[key] === undefined || specs[key] === null || specs[key] === '') continue;
     if (typeof specs[key] === 'boolean') continue;
-    let text = formatSpecValue(key, specs[key], specs, true);
+    let text = formatSpecValue(key, specs[key], specs, true, product);
     if (key === 'ram_gb') text = `${specs[key]} GB RAM`;
     if (key === 'storage_gb' && product.category === 'laptops') text = `${text} SSD`;
     if (key === 'polling_hz') text = `${Number(specs[key]).toLocaleString('en-IN')} Hz`;
-    highlights.push({ key, label: humanizeSpecKey(key, specs), value: text });
+    highlights.push({ key, label: humanizeSpecKey(key, specs, product), value: text });
   }
   return highlights;
 }
 
 export function getGroupedSpecifications(product) {
-  if (!product || !product.specs) return { groups: [], ratings: [] };
-  const specs = product.specs;
+  if (!product || (!product.specs && !product.objective_specs)) return { groups: [], ratings: [] };
+  const specs = product.specs || product.objective_specs || {};
+  const evalScores = product.evaluations?.scores || specs;
+  const fieldStates = product.spec_field_states || {};
   const cat = product.category;
   const groupDefs = CATEGORY_SPEC_GROUPS[cat] || [];
-  const scoreKeys = CATEGORY_SCORE_KEYS[cat] || Object.keys(specs).filter((k) => k.endsWith('_score'));
+  const scoreKeys = CATEGORY_SCORE_KEYS[cat] || Object.keys(evalScores).filter((k) => k.endsWith('_score'));
 
   const usedKeys = new Set();
   const groups = [];
@@ -312,23 +337,29 @@ export function getGroupedSpecifications(product) {
   for (const def of groupDefs) {
     const items = [];
     for (const key of def.keys) {
-      if (Object.prototype.hasOwnProperty.call(specs, key) && specs[key] !== undefined && specs[key] !== null) {
+      const hasRawVal = Object.prototype.hasOwnProperty.call(specs, key) && specs[key] !== undefined && specs[key] !== null;
+      const isInapplicableAudioBattery =
+        key === 'battery_hours' &&
+        (fieldStates[key] === 'not_applicable' || isWiredOnlyHeadphone(specs, product) || isAcPoweredSpeaker(specs, product));
+
+      if (hasRawVal || isInapplicableAudioBattery) {
         usedKeys.add(key);
+        const rawVal = hasRawVal ? specs[key] : null;
         items.push({
           key,
-          label: humanizeSpecKey(key, specs),
-          value: formatSpecValue(key, specs[key], specs, false),
-          raw: specs[key],
+          label: humanizeSpecKey(key, specs, product),
+          value: formatSpecValue(key, rawVal, specs, false, product),
+          raw: rawVal,
         });
       }
     }
-    if (keyGroupNeedsMicNote(cat, def.title, specs)) {
+    if (keyGroupNeedsMicNote(cat, def.title, specs, product)) {
       usedKeys.add('mic_score');
       items.push({
         key: 'mic_score',
         label: 'Built-in Microphone',
         value: 'None (wired audio only)',
-        raw: 0,
+        raw: null,
       });
     }
     if (items.length > 0) {
@@ -339,14 +370,15 @@ export function getGroupedSpecifications(product) {
   const ratings = [];
   for (const key of scoreKeys) {
     if (usedKeys.has(key)) continue;
-    if (Object.prototype.hasOwnProperty.call(specs, key) && typeof specs[key] === 'number') {
+    const scoreVal = evalScores[key];
+    if (typeof scoreVal === 'number') {
       usedKeys.add(key);
       ratings.push({
         key,
-        label: humanizeSpecKey(key, specs),
-        score: specs[key],
-        formatted: `${Number(specs[key]).toFixed(1)} / 10`,
-        pct: Math.max(0, Math.min(100, Math.round((specs[key] / 10) * 100))),
+        label: humanizeSpecKey(key, specs, product),
+        score: scoreVal,
+        formatted: `${Number(scoreVal).toFixed(1)} / 10`,
+        pct: Math.max(0, Math.min(100, Math.round((scoreVal / 10) * 100))),
       });
     }
   }
@@ -358,7 +390,7 @@ export function getGroupedSpecifications(product) {
     if (key.endsWith('_score') && typeof val === 'number') {
       ratings.push({
         key,
-        label: humanizeSpecKey(key, specs),
+        label: humanizeSpecKey(key, specs, product),
         score: val,
         formatted: `${Number(val).toFixed(1)} / 10`,
         pct: Math.max(0, Math.min(100, Math.round((val / 10) * 100))),
@@ -366,8 +398,8 @@ export function getGroupedSpecifications(product) {
     } else {
       leftover.push({
         key,
-        label: humanizeSpecKey(key, specs),
-        value: formatSpecValue(key, val, specs, false),
+        label: humanizeSpecKey(key, specs, product),
+        value: formatSpecValue(key, val, specs, false, product),
         raw: val,
       });
     }
@@ -379,12 +411,14 @@ export function getGroupedSpecifications(product) {
   return { groups, ratings };
 }
 
-function keyGroupNeedsMicNote(category, groupTitle, specs) {
+function keyGroupNeedsMicNote(category, groupTitle, specs, product = null) {
+  const caps = product?.capabilities || {};
+  const micMissing = caps.has_microphone === false || specs.has_microphone === false || specs.mic_score === null || Number(specs.mic_score) === 0;
   return (
     category === 'headphones' &&
     groupTitle === 'Connectivity & Power' &&
-    isWiredOnlyHeadphone(specs) &&
-    Number(specs.mic_score) === 0
+    isWiredOnlyHeadphone(specs, product) &&
+    micMissing
   );
 }
 
@@ -500,7 +534,7 @@ function synthesizeBestSuitedFor(product) {
     }
 
     case 'headphones': {
-      if (isWiredOnlyHeadphone(s)) {
+      if (isWiredOnlyHeadphone(s, product)) {
         return `Studio tracking, mixing, and zero-latency wired listening${formatVerdictEvidence([s.form_factor, s.sound_profile ? `${s.sound_profile} tuning` : null])}.`;
       }
       const traits = [];

@@ -9,6 +9,7 @@ from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from backend.categories.registry import CATEGORIES, list_categories_summary
 from backend.data.catalog import DATA_SOURCE, LAST_UPDATED, PRODUCTS, get_product_by_id, get_products_by_category
+from backend.data.compat import SCHEMA_VERSION_STEP2B
 from backend.engine.comparator import compare_products
 from backend.engine.discoveries import get_todays_discoveries
 from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
@@ -53,6 +54,7 @@ def api_health():
         "platform": "TechWisee",
         "total_categories": len(CATEGORIES),
         "total_products": len(PRODUCTS),
+        "schema_version": SCHEMA_VERSION_STEP2B,
         "data_source": DATA_SOURCE,
         "data_origin": "demo",
         "last_updated": LAST_UPDATED,
