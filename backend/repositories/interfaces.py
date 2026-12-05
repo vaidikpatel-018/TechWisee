@@ -44,7 +44,7 @@ class ProductRepository(Protocol):
         *,
         include_legacy_specs: bool = True,
     ) -> Dict[str, Dict[str, Any]]:
-        """Batch-retrieve canonical products keyed by ID, omitting missing IDs."""
+        """Batch-retrieve products in first requested ID order, omitting missing IDs."""
         ...
 
     def list_by_category(
@@ -57,7 +57,7 @@ class ProductRepository(Protocol):
         limit: Optional[int] = None,
         include_legacy_specs: bool = True,
     ) -> List[Dict[str, Any]]:
-        """List canonical products for a category in deterministic order with optional filters/pagination."""
+        """Filter in catalogue order, then apply offset and limit."""
         ...
 
     def list_all(
@@ -70,7 +70,7 @@ class ProductRepository(Protocol):
         limit: Optional[int] = None,
         include_legacy_specs: bool = True,
     ) -> List[Dict[str, Any]]:
-        """List canonical products across supported categories with deterministic ordering and pagination."""
+        """Filter in catalogue order and paginate. Unpositioned database rows follow by ID."""
         ...
 
     def count(
@@ -88,7 +88,7 @@ class ProductRepository(Protocol):
         ...
 
     def get_brands_by_category(self, category_id: str) -> List[str]:
-        """Return sorted unique brand names for a category."""
+        """Return unique brand display names in case-sensitive Unicode code-point order."""
         ...
 
 
@@ -121,7 +121,7 @@ class OfferRepository(Protocol):
         include_stale: bool = True,
         include_unverified: bool = True,
     ) -> Dict[str, Dict[str, Any]]:
-        """Batch-retrieve exact-variant offer bundles keyed by product ID."""
+        """Batch-retrieve offer bundles in first requested ID order, with offers in stored order."""
         ...
 
     def list_active_variant_entries(
@@ -132,7 +132,7 @@ class OfferRepository(Protocol):
         offset: int = 0,
         limit: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """List non-quarantined exact-variant offer entries in deterministic order."""
+        """List non-quarantined offer bundles in catalogue order before pagination."""
         ...
 
     def get_quarantined_entry(self, product_id: str) -> Optional[Dict[str, Any]]:
@@ -165,7 +165,7 @@ class PriceHistoryRepository(Protocol):
         end_date: Optional[DateLike] = None,
         include_quarantined: bool = False,
     ) -> List[Dict[str, Any]]:
-        """Return observations in deterministic chronological order, excluding quarantined histories by default."""
+        """Order by date and timestamp, with undated-within-day rows first and storage order resolving ties."""
         ...
 
     def get_histories_by_product_ids(
@@ -176,7 +176,7 @@ class PriceHistoryRepository(Protocol):
         start_date: Optional[DateLike] = None,
         end_date: Optional[DateLike] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """Batch-retrieve active chronological price series keyed by product ID."""
+        """Return active series in first requested ID order, omitting series with no matching points."""
         ...
 
     def get_quarantined_history(self, product_id: str) -> Optional[Dict[str, Any]]:

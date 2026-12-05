@@ -324,7 +324,7 @@ class PostgreSQLProductRepository:
             )
         stmt = stmt.order_by(
             ProductVariant.catalog_position.asc().nullslast(),
-            ProductVariant.id.asc(),
+            ProductVariant.id.collate("C").asc(),
         ).offset(off)
         if lim is not None:
             stmt = stmt.limit(lim)
@@ -371,7 +371,7 @@ class PostgreSQLProductRepository:
             )
         stmt = stmt.order_by(
             ProductVariant.catalog_position.asc().nullslast(),
-            ProductVariant.id.asc(),
+            ProductVariant.id.collate("C").asc(),
         ).offset(off)
         if lim is not None:
             stmt = stmt.limit(lim)
@@ -425,14 +425,15 @@ class PostgreSQLProductRepository:
 
     def get_brands_by_category(self, category_id: str) -> List[str]:
         cat = validate_non_empty_id(category_id, label="category_id")
+        name = Brand.canonical_name.collate("C")
         stmt = (
-            select(distinct(Brand.canonical_name))
+            select(distinct(name))
             .join(ProductVariant, ProductVariant.brand_id == Brand.id)
             .where(
                 ProductVariant.is_active_in_catalog.is_(True),
                 ProductVariant.category_id == cat,
             )
-            .order_by(Brand.canonical_name.asc())
+            .order_by(name.asc())
         )
         with self._sessions.read_session() as session:
             return [row[0] for row in session.execute(stmt).all()]
@@ -611,6 +612,8 @@ class PostgreSQLOfferRepository:
         product_ids: Optional[Sequence[str]] = None,
         *,
         category_ids: Optional[Sequence[str]] = None,
+        offset: int = 0,
+        limit: Optional[int] = None,
     ) -> Tuple[List[str], Dict[str, Dict[str, Any]]]:
         stmt = (
             select(
@@ -624,16 +627,25 @@ class PostgreSQLOfferRepository:
             .join(ProductVariant, RetailerOffer.variant_id == ProductVariant.id)
             .where(self._active_offer_clause())
         )
+        filters = []
         if product_ids is not None:
-            stmt = stmt.where(RetailerOffer.variant_id.in_(product_ids))
+            filters.append(ProductVariant.id.in_(product_ids))
         if category_ids is not None:
-            stmt = stmt.where(ProductVariant.category_id.in_(category_ids))
+            filters.append(ProductVariant.category_id.in_(category_ids))
+        variant_order = (ProductVariant.catalog_position.asc().nullslast(), ProductVariant.id.collate("C").asc())
+        if offset or limit is not None:
+            # Page variant IDs first so every row of each qualifying bundle is loaded.
+            has_offer = select(1).select_from(RetailerOffer).where(
+                RetailerOffer.variant_id == ProductVariant.id, self._active_offer_clause(),
+            ).correlate(ProductVariant).exists()
+            page = select(ProductVariant.id).where(*filters, has_offer).order_by(
+                *variant_order,
+            ).offset(offset).limit(limit).subquery()
+            stmt = stmt.join(page, page.c.id == ProductVariant.id)
+        else:
+            stmt = stmt.where(*filters)
 
-        stmt = stmt.order_by(
-            ProductVariant.catalog_position.asc().nullslast(),
-            ProductVariant.id.asc(),
-            RetailerOffer.id.asc(),
-        )
+        stmt = stmt.order_by(*variant_order, RetailerOffer.id.asc())
 
         ordered_pids: List[str] = []
         entries: Dict[str, Dict[str, Any]] = {}
@@ -771,7 +783,7 @@ class PostgreSQLOfferRepository:
                         "conflicting_fields": list(q.get("conflicting_fields") or []),
                         "offers": filtered_q_offers,
                     }
-            return out
+            return {pid: out[pid] for pid in cleaned if pid in out}
 
     def list_active_variant_entries(
         self,
@@ -797,10 +809,9 @@ class PostgreSQLOfferRepository:
 
         with self._sessions.read_session() as session:
             ordered_pids, entries = self._fetch_active_offers_map(
-                session, pids, category_ids=cats
+                session, pids, category_ids=cats, offset=off, limit=lim,
             )
-            window = ordered_pids[off : off + lim] if lim is not None else ordered_pids[off:]
-            return [entries[pid] for pid in window]
+            return [entries[pid] for pid in ordered_pids]
 
     def get_quarantined_entry(self, product_id: str) -> Optional[Dict[str, Any]]:
         pid = validate_non_empty_id(product_id, label="product_id")
@@ -1024,7 +1035,7 @@ class PostgreSQLPriceHistoryRepository:
         if not cleaned:
             return {}
         with self._sessions.read_session() as session:
-            return self._query_observations(
+            grouped = self._query_observations(
                 session,
                 cleaned,
                 retailer_low=retailer_low,
@@ -1032,10 +1043,23 @@ class PostgreSQLPriceHistoryRepository:
                 end_d=end_d,
                 include_quarantined=False,
             )
+            return {pid: grouped[pid] for pid in cleaned if pid in grouped}
 
     def get_quarantined_history(self, product_id: str) -> Optional[Dict[str, Any]]:
         pid = validate_non_empty_id(product_id, label="product_id")
         return self.get_quarantined_by_product_ids([pid]).get(pid)
+
+    def count_history_points_by_product_ids(self, product_ids: Sequence[str]) -> Dict[str, int]:
+        """Summarize active observations with one grouped query."""
+        cleaned = validate_id_sequence(product_ids)
+        if not cleaned:
+            return {}
+        stmt = select(PriceObservation.variant_id, func.count()).where(
+            PriceObservation.variant_id.in_(cleaned), PriceObservation.is_quarantined.is_(False),
+        ).group_by(PriceObservation.variant_id)
+        with self._sessions.read_session() as session:
+            counts = dict(session.execute(stmt).all())
+        return {pid: counts[pid] for pid in cleaned if pid in counts}
 
     def get_quarantined_by_product_ids(
         self, product_ids: Sequence[str]

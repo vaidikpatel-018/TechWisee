@@ -213,10 +213,45 @@ Step 4C transfers the canonical Python demonstration datasets into PostgreSQL cl
 
    Final Step 4C verification on PostgreSQL 17.12 passed 4 Step 4B tests and 10 Step 4C tests independently, all 14 in each execution order, and all 136 tests under `python -B -m unittest discover -s tests -v` with zero failures, errors, or skips. Mutations ran only on `techwisee_test`. Read-only `verify` passed on development `techwisee`, and fingerprints of all 12 development tables matched before and after. See [PROJECT_STATUS.md](PROJECT_STATUS.md#final-live-verification) for the recorded results.
 
+## Backend Parity and Ordering (Step 5A)
+
+Step 5A completed comprehensive memory and PostgreSQL parity checks against the same seeded catalogue. Coverage includes all 126 product detail responses, all 12 categories, both serialization modes, filters and pagination, the 16 recommendation fixtures, recommendation ties and relaxation, search, comparison, Price Radar, price timing, Discoveries, quarantine isolation, and HTTP error responses.
+
+- Products and active offer bundles retain catalogue order through filtering and pagination. PostgreSQL places unpositioned products last and breaks those ties by product ID using the `C` collation. Brand names sort by case-sensitive Unicode code point, while brand filtering remains case-insensitive.
+- Batch product, offer, and active history reads preserve the caller's first occurrence of each ID. History batches omit series with no matching observations. History observations sort by date, then timestamp with missing timestamps first, then storage order. A monthly aggregate remains eligible when the lower bound falls within its month. Price Radar preserves stored offer order when availability and price tie. Recommendations retain their existing score, price, and ID tie-breakers.
+- PostgreSQL adds variant identity and currency fields, structured listing and availability metadata, and observation dates, granularity, timestamps, and provenance. Tests validate the expected additions against the mapped seed and compare equivalent timestamp instants. Public response content is compared after handling those specific differences.
+
+```powershell
+$env:TECHWISEE_PARITY_PROFILE = "1"
+python -B -m unittest discover -s tests -p "test_postgres_parity_step5a.py" -v
+```
+
+Run the parity suite only with the guarded disposable `techwisee_test` database configured. The opt-in profile reports local Flask test-client medians and PostgreSQL query counts. See [PROJECT_STATUS.md](PROJECT_STATUS.md#step-5a-backend-parity-and-ordering) for the Step 5A audit.
+
+## Scalability Benchmarks (Step 5B)
+
+Run the opt-in driver from the repository root after confirming that the configured `techwisee_test` database is disposable. It verifies all test roles and the separate read-only development connection, then uses the guarded Alembic setup and fixture reset. The driver clears the disposable catalogue during setup and cleanup. Run it separately from other PostgreSQL integration tests.
+
+```powershell
+$report = Join-Path $env:TEMP "techwisee-step5b.json"
+python -B tests/benchmark_step5b.py --sizes 126 3000 10000 --samples 7 --warmups 2 --concurrency-size 3000 --output $report
+```
+
+Step 5B completed optimization and scalability verification at 126 demo variants and 3,000 and 10,000 synthetic variants. The synthetic runs span all 12 categories with three offers per variant. The 3,000-variant fixture includes 30 daily observations per offer, and the 10,000-variant fixture uses two per offer to bound the history workload. These fixtures exist only in the benchmark and the guarded test database. The preserved results include per-operation measurements, connection checkouts, response sizes, selected plans, and a bounded 20-request mix at 1, 5, 10, and 20 workers. [Benchmark methodology and findings](docs/benchmarks/step-5b.md) · [Full comparison CSV](docs/benchmarks/step-5b-comparison.csv)
+
+Search reuses its loaded catalogue and caches repeated fuzzy comparisons within each request. Discoveries batch-loads price information only for eligible candidates and uses observation counts. PostgreSQL pages offer bundles by variant before loading their rows. Radar uses category-scoped reads for valid category requests and retains its global coverage query.
+
+At 10,000 variants, PostgreSQL median time fell from 1,846 ms to 57 ms for a 30-bundle offer page and from 5.20 s to 0.57 s for category Radar. Partial search improved from 6.14 s to 4.53 s. At 3,000 variants with 270,000 observations, Discoveries fell from 13.46 s to 1.17 s. Global Radar still returns a full payload. It reached 67.7 MB at 10,000 variants, and a trial that removed its coverage count was withdrawn after a paired retest showed a higher P95.
+
+The final suite passed 148 of 148 tests on PostgreSQL 17.12 with zero failures, errors, or skips. Guarded test runs left no synthetic records or open sessions. Read-only fingerprints of the development database and the protected local artifacts matched before and after.
+
+The measurements are local Flask test-client results. They include application serialization and client JSON decoding. Outstanding work includes bounding global Price Radar responses, reducing broad search and Discoveries latency, investigating evaluation index usage, and testing sustained concurrency.
+
+Step 6 is a controlled real-world data ingestion pilot. It will validate source reliability, deduplication, and retries. The synthetic results establish how the tested read workloads behaved. Production capacity and ingestion reliability still require separate verification. [Project status](PROJECT_STATUS.md#step-5b-performance-and-readiness)
+
 ## Known Limitations & Safe Troubleshooting
 
-- **Step 4C Scope Boundary**: `memory` remains the default runtime backend (`TECHWISEE_STORAGE_BACKEND=memory`). Full dual-backend parity & performance benchmarking (`Step 5`) and external/pilot workbook DB ingestion (`Step 6`) are not implemented yet. Connecting Flask with `TECHWISEE_STORAGE_BACKEND=postgres` against the seeded `techwisee` DB serves the 126 demo records honestly with `is_demo_data: true` and `data_origin: "demo"`.
-- **Collation Note**: `InMemoryProductRepository.get_brands_by_category()` uses Python codepoint sorting (`ASUS` before `Acer`/`Apple`), whereas `PostgreSQLProductRepository.get_brands_by_category()` uses SQL `ORDER BY canonical_name ASC` locale collation (`Acer`, `Apple`, `ASUS`). Both return identical brand sets.
+- **Runtime scope**. `memory` remains the default runtime backend. The seeded PostgreSQL catalogue serves the same 126 demo products with `is_demo_data: true` and `data_origin: "demo"`. The benchmark fixtures exercise larger synthetic catalogues. External and pilot workbook database ingestion remain pending.
 - **Connection Failures (`503`)**: Check `pg_isready -h 127.0.0.1 -p 5432` and verify `TECHWISEE_DATABASE_URL` matches `.env`/PostgreSQL service status. Flask never masks outages with demo fallback data.
 - **Permission Denied (`techwisee_app_ro` / `techwisee_ingest`)**: Re-run `sql/provision_roles.sql` as `postgres` after `alembic upgrade head` so table/sequence grants and `fn_is_valid_gs1_gtin14` `EXECUTE` grants apply to newly created objects.
 - **Checksum Mismatch or Seed Conflict on `apply`**: If source demo files changed intentionally, explicitly preview and roll back the previous demo seed before applying a new `seed_version`; never force-overwrite modified or external records.

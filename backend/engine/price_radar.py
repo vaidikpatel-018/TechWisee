@@ -12,6 +12,7 @@ Architecture notes:
 
 from typing import Any, Dict, List, Optional
 
+from backend.categories.registry import CATEGORIES
 from backend.repositories import (
     OfferRepository,
     ProductRepository,
@@ -188,24 +189,16 @@ def list_price_radar_highlights(
 ) -> Dict[str, Any]:
     """Return all active (non-quarantined) products with Price Radar data using batch repo reads."""
     repos = resolve_repositories(repositories, product_repo=product_repo, offer_repo=offer_repo)
-    active_entries = repos.offers.list_active_variant_entries()
+    total_covered = None
+    if category_id in CATEGORIES:
+        active_entries = repos.offers.list_active_variant_entries(category_ids=[category_id])
+        total_covered = repos.offers.count_active_variants()
+    else:
+        active_entries = repos.offers.list_active_variant_entries()
     disclosure = repos.offers.get_disclosure()
 
-    if not active_entries:
-        prod_meta = repos.products.get_metadata()
-        return {
-            "items": [],
-            "total": 0,
-            "total_catalog_covered": 0,
-            "quarantined_count": repos.offers.count_quarantined_variants(),
-            "total_catalog_size": repos.products.count(),
-            "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
-            "data_origin": prod_meta.get("data_origin", "demo"),
-            "disclosure": disclosure,
-        }
-
     pids = [entry["product_id"] for entry in active_entries]
-    products_by_id = repos.products.get_by_ids(pids)
+    products_by_id = repos.products.get_by_ids(pids) if pids else {}
 
     q = (query or "").strip().lower()
     items: List[Dict[str, Any]] = []
@@ -237,10 +230,12 @@ def list_price_radar_highlights(
 
     items.sort(key=lambda x: (-x["radar"]["potential_savings"], -x["product"]["rating"]))
     prod_meta = repos.products.get_metadata()
+    if total_covered is None:
+        total_covered = repos.offers.count_active_variants() if active_entries else 0
     return {
         "items": items,
         "total": len(items),
-        "total_catalog_covered": repos.offers.count_active_variants(),
+        "total_catalog_covered": total_covered,
         "quarantined_count": repos.offers.count_quarantined_variants(),
         "total_catalog_size": repos.products.count(),
         "is_demo_data": bool(prod_meta.get("is_demo_data", True)),

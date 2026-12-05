@@ -96,7 +96,7 @@ from postgres_test_safety import (
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-class Step4CDemoMigrationIntegrationTests(unittest.TestCase):
+class PostgresDemoFixture:
     @classmethod
     def setUpClass(cls) -> None:
         cls.target = load_verified_test_database(verify_roles=True)
@@ -120,8 +120,9 @@ class Step4CDemoMigrationIntegrationTests(unittest.TestCase):
             command.upgrade(cls.alembic_cfg, "head")
             restore_test_role_grants(conn)
 
-    def setUp(self) -> None:
-        with self.admin_engine.begin() as conn:
+    @classmethod
+    def reset_test_catalogue(cls) -> None:
+        with cls.admin_engine.begin() as conn:
             conn.execute(
                 text(
                     "TRUNCATE TABLE field_provenance, price_observations, retailer_offers, "
@@ -130,6 +131,11 @@ class Step4CDemoMigrationIntegrationTests(unittest.TestCase):
                     "RESTART IDENTITY CASCADE"
                 )
             )
+    def setUp(self) -> None:
+        self.reset_test_catalogue()
+        self.open_read_repositories()
+
+    def open_read_repositories(self) -> None:
         self.ro_manager = ReadOnlySessionManager(
             self.target.guard_engine(create_readonly_engine(DatabaseConfig(url=self.target.url_for(READ_ONLY))))
         )
@@ -143,6 +149,8 @@ class Step4CDemoMigrationIntegrationTests(unittest.TestCase):
         if hasattr(self, "ro_manager"):
             self.ro_manager.dispose()
 
+
+class Step4CDemoMigrationIntegrationTests(PostgresDemoFixture, unittest.TestCase):
     _models = (
         Category, Brand, ProductFamily, ProductVariant, ProductEvaluation, Retailer,
         RetailerOffer, PriceObservation, QuarantineRecord, DataSource, IngestionRun, FieldProvenance,

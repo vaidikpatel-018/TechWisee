@@ -10,8 +10,9 @@ Supports:
 """
 
 from difflib import SequenceMatcher
+from functools import lru_cache, partial
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.categories.registry import CATEGORIES
 from backend.repositories import (
@@ -120,17 +121,26 @@ def _product_searchable_fields(product: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _score_product(product: Dict[str, Any], raw_query: str) -> Tuple[float, str, Optional[str]]:
+def _query_scorer(query: str) -> Callable[[Dict[str, Any]], Tuple[float, str, Optional[str]]]:
+    @lru_cache(maxsize=8192)
+    def similarity(token: str, candidate: str) -> float:
+        return SequenceMatcher(None, token, candidate).ratio()
+
+    return partial(_score_product, q_low=_norm(query), q_compact=_compact(query),
+                   q_tokens=_tokens(query), similarity=similarity)
+
+
+def _score_product(
+    product: Dict[str, Any], *, q_low: str, q_compact: str, q_tokens: List[str],
+    similarity: Callable[[str, str], float],
+) -> Tuple[float, str, Optional[str]]:
     """
     Return (score, match_tier, corrected_token_hint).
     Higher score = stronger match. Score == 0 means non-match.
     """
-    q_low = _norm(raw_query)
     if not q_low:
         return (1.0, "catalog", None)
 
-    q_compact = _compact(raw_query)
-    q_tokens = _tokens(raw_query)
     f = _product_searchable_fields(product)
 
     # Tier 1: Exact name / model / ID / exact phrase in name
@@ -190,7 +200,7 @@ def _score_product(product: Dict[str, Any], raw_query: str) -> Tuple[float, str,
             for cand in f["name_tokens"] + _tokens(f["cat_low"]):
                 if abs(len(cand) - len(qt)) > 3:
                     continue
-                ratio = SequenceMatcher(None, qt, cand).ratio()
+                ratio = similarity(qt, cand)
                 if ratio > best_ratio:
                     best_ratio = ratio
                     best_cand = cand
@@ -248,8 +258,9 @@ def rank_products_by_query(products: List[Dict[str, Any]], query: str) -> List[D
     if not (query or "").strip():
         return list(products)
     scored: List[Tuple[float, Dict[str, Any]]] = []
+    score_product = _query_scorer(query)
     for p in products:
-        score, _, _ = _score_product(p, query)
+        score, _, _ = score_product(p)
         if score > 0:
             scored.append((score, p))
     scored.sort(key=lambda pair: (-pair[0], -pair[1]["rating"], pair[1]["price"]))
@@ -320,8 +331,9 @@ def search_catalog(
         }
 
     scored_items: List[Tuple[float, str, Optional[str], Dict[str, Any]]] = []
+    score_product = _query_scorer(q)
     for p in pool:
-        score, tier, hint = _score_product(p, q)
+        score, tier, hint = score_product(p)
         if score > 0:
             scored_items.append((score, tier, hint, p))
 
@@ -354,12 +366,9 @@ def search_catalog(
         anchor_price = anchor["price"]
         anchor_brand = anchor["brand"]
 
-        cat_source = (
-            pool
-            if valid_category
-            else repos.products.list_by_category(primary_cat_id, max_price=max_price)
-        )
-        cat_peers = [p for p in cat_source if p["id"] not in matched_ids]
+        cat_peers = [
+            p for p in pool if p["category"] == primary_cat_id and p["id"] not in matched_ids
+        ]
 
         def _peer_rank(peer: Dict[str, Any]) -> float:
             price_diff_ratio = abs(peer["price"] - anchor_price) / max(anchor_price, 1)

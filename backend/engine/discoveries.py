@@ -39,9 +39,8 @@ def _enrich_discovery(
     badge: str,
     reason: str,
     radar: Dict[str, Any],
-    history_points: List[Dict[str, Any]],
+    history_count: int,
 ) -> Dict[str, Any]:
-    has_history = len(history_points) >= 6
     return {
         "product": product,
         "bucket": bucket,
@@ -50,7 +49,7 @@ def _enrich_discovery(
         "has_price_radar": radar["has_radar_data"],
         "radar_lowest_price": radar["lowest_offer"]["price"] if radar.get("lowest_offer") else None,
         "radar_savings": radar["potential_savings"],
-        "has_price_history": has_history,
+        "has_price_history": history_count >= 6,
     }
 
 
@@ -83,21 +82,7 @@ def get_todays_discoveries(
             "data_origin": prod_meta.get("data_origin", "demo"),
         }
 
-    all_pids = [p["id"] for p in all_products]
     by_id = {p["id"]: p for p in all_products}
-    offer_entries = repos.offers.get_offers_by_product_ids(all_pids)
-    histories_by_pid = repos.price_history.get_histories_by_product_ids(all_pids)
-    disclosure = repos.offers.get_disclosure()
-
-    radar_by_pid: Dict[str, Dict[str, Any]] = {
-        p["id"]: get_price_radar_for_product(
-            p,
-            preloaded_entry=offer_entries.get(p["id"]),
-            preloaded_quarantined=None,
-            disclosure=disclosure,
-        )
-        for p in all_products
-    }
 
     used_ids: Set[str] = set()
 
@@ -106,24 +91,15 @@ def get_todays_discoveries(
         all_products,
         key=lambda p: (-(p["rating"] * math.log1p(p["review_count"])), -p["rating"], p["price"]),
     )
-    popular: List[Dict[str, Any]] = []
+    popular_picks = []
     popular_cats: Set[str] = set()
     for p in popular_ranked:
         if p["category"] in popular_cats:
             continue
         popular_cats.add(p["category"])
         used_ids.add(p["id"])
-        popular.append(
-            _enrich_discovery(
-                p,
-                "popular",
-                "Popular Pick",
-                f"Rated {p['rating']}/5 across {p['review_count']} reference reviews in {p['category']}.",
-                radar_by_pid[p["id"]],
-                histories_by_pid.get(p["id"], []),
-            )
-        )
-        if len(popular) == 4:
+        popular_picks.append((p, f"Rated {p['rating']}/5 across {p['review_count']} reference reviews in {p['category']}."))
+        if len(popular_picks) == 4:
             break
 
     # 2. Good value picks: <= category median price, high rating, distinct categories
@@ -139,63 +115,72 @@ def get_todays_discoveries(
     value_candidates.sort(
         key=lambda p: (-(p["rating"] / max(p["price"] / cat_medians[p["category"]], 0.25)), p["price"])
     )
-    good_value: List[Dict[str, Any]] = []
+    value_picks = []
     value_cats: Set[str] = set()
     for p in value_candidates:
         if p["category"] in value_cats:
             continue
         value_cats.add(p["category"])
         used_ids.add(p["id"])
-        good_value.append(
-            _enrich_discovery(
-                p,
-                "good_value",
-                "Good Value",
-                p["highlights"][0] if p.get("highlights") else "Strong real-world specs below category median price.",
-                radar_by_pid[p["id"]],
-                histories_by_pid.get(p["id"], []),
-            )
-        )
-        if len(good_value) == 4:
+        reason = p["highlights"][0] if p.get("highlights") else "Strong real-world specs below category median price."
+        value_picks.append((p, reason))
+        if len(value_picks) == 4:
             break
 
     # 3. Interesting discoveries: standout engineering or niche strengths
-    discoveries: List[Dict[str, Any]] = []
+    editorial_picks = []
     for pid, note in INTERESTING_DISCOVERY_IDS:
         p = by_id.get(pid)
         if not p or p["id"] in used_ids:
             continue
         used_ids.add(p["id"])
-        discoveries.append(
-            _enrich_discovery(
-                p,
-                "discoveries",
-                "Interesting Find",
-                note,
-                radar_by_pid[p["id"]],
-                histories_by_pid.get(p["id"], []),
-            )
-        )
-        if len(discoveries) == 4:
+        editorial_picks.append((p, note))
+        if len(editorial_picks) == 4:
             break
 
     # 4. Worth exploring: products with Price Radar savings or price history in remaining items
     explore_candidates = [p for p in all_products if p["id"] not in used_ids and p["rating"] >= 4.6]
+    # Only these cards can appear in the response. Load their price data in batches.
+    price_ids = [p["id"] for picks in (popular_picks, value_picks, editorial_picks) for p, _ in picks]
+    price_ids.extend(p["id"] for p in explore_candidates)
+    offer_entries = repos.offers.get_offers_by_product_ids(price_ids)
+    # Injected adapters can still provide the existing history batch interface.
+    count_history = getattr(repos.price_history, "count_history_points_by_product_ids", None)
+    history_counts = count_history(price_ids) if callable(count_history) else {
+        pid: len(points) for pid, points in repos.price_history.get_histories_by_product_ids(price_ids).items()
+    }
+    disclosure = repos.offers.get_disclosure()
+    radar_by_pid = {
+        pid: get_price_radar_for_product(
+            by_id[pid], preloaded_entry=offer_entries.get(pid), preloaded_quarantined=None, disclosure=disclosure,
+        )
+        for pid in price_ids
+    }
+
+    def enrich(picks, bucket, badge):
+        return [
+            _enrich_discovery(p, bucket, badge, reason, radar_by_pid[p["id"]], history_counts.get(p["id"], 0))
+            for p, reason in picks
+        ]
+
+    popular = enrich(popular_picks, "popular", "Popular Pick")
+    good_value = enrich(value_picks, "good_value", "Good Value")
+    discoveries = enrich(editorial_picks, "discoveries", "Interesting Find")
     worth_exploring: List[Dict[str, Any]] = []
     explore_cats: Set[str] = set()
     for p in sorted(
         explore_candidates,
         key=lambda item: (
             -(radar_by_pid[item["id"]]["potential_savings"]),
-            -(1 if len(histories_by_pid.get(item["id"], [])) >= 6 else 0),
+            -(1 if history_counts.get(item["id"], 0) >= 6 else 0),
             -item["rating"],
         ),
     ):
         if p["category"] in explore_cats:
             continue
         radar = radar_by_pid[p["id"]]
-        hist_pts = histories_by_pid.get(p["id"], [])
-        if not radar["has_radar_data"] and len(hist_pts) < 6:
+        history_count = history_counts.get(p["id"], 0)
+        if not radar["has_radar_data"] and history_count < 6:
             continue
         explore_cats.add(p["category"])
         used_ids.add(p["id"])
@@ -211,7 +196,7 @@ def get_todays_discoveries(
                 "Worth Exploring",
                 reason,
                 radar,
-                hist_pts,
+                history_count,
             )
         )
         if len(worth_exploring) == 4:

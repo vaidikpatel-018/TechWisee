@@ -11,7 +11,7 @@ Price Radar, and monthly reference price history datasets with:
 """
 
 import copy
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from backend.data.catalog import CANONICAL_PRODUCTS, DATA_SOURCE, LAST_UPDATED
@@ -135,17 +135,13 @@ class InMemoryProductRepository:
         brand: Optional[str] = None,
         max_price: Optional[int] = None,
     ) -> List[str]:
-        if max_price is not None:
-            if isinstance(max_price, bool) or not isinstance(max_price, (int, float)) or max_price < 0:
-                raise InvalidRepositoryQueryError("max_price must be a non-negative number.")
-        if brand is not None and not isinstance(brand, str):
-            raise InvalidRepositoryQueryError("brand filter must be a string.")
-        brand_low = brand.strip().lower() if brand and brand.strip() else None
+        max_price = _validate_max_price(max_price)
+        brand_low = _validate_optional_string_filter(brand, "brand")
 
         matched: List[str] = []
         for pid in candidate_ids:
             rec = self._canonical_by_id[pid]
-            if brand_low is not None and str(rec.get("brand") or "").lower() != brand_low:
+            if brand_low is not None and str(rec.get("brand") or "").strip().lower() != brand_low:
                 continue
             if max_price is not None:
                 p_val = rec.get("price")
@@ -226,8 +222,11 @@ class InMemoryProductRepository:
 def _is_offer_available(offer: Dict[str, Any]) -> bool:
     if "is_available" in offer and offer["is_available"] is not None:
         return bool(offer["is_available"])
-    low = str(offer.get("availability", "")).lower()
-    return "out of stock" not in low and "unavailable" not in low
+    status = offer.get("availability_status")
+    if status is not None:
+        return status in ("in_stock", "limited_stock")
+    low = str(offer.get("availability") or "").strip().lower()
+    return low not in ("", "unknown") and "out of stock" not in low and "unavailable" not in low
 
 
 class InMemoryOfferRepository:
@@ -255,7 +254,6 @@ class InMemoryOfferRepository:
         else:
             self._category_by_pid = {c["id"]: c["category"] for c in CANONICAL_PRODUCTS}
 
-        self._active_order: List[str] = []
         self._active_by_pid: Dict[str, Dict[str, Any]] = {}
         for pid, entry in raw_active.items():
             clean_pid = _validate_non_empty_id(pid, label="offer entry product_id")
@@ -264,7 +262,6 @@ class InMemoryOfferRepository:
                 norm_o = copy.deepcopy(dict(o))
                 norm_o.setdefault("currency", currency)
                 offers_norm.append(norm_o)
-            self._active_order.append(clean_pid)
             self._active_by_pid[clean_pid] = {
                 "product_id": clean_pid,
                 "variant_label": entry.get("variant_label"),
@@ -273,6 +270,8 @@ class InMemoryOfferRepository:
                 "is_quarantined": False,
                 "offers": offers_norm,
             }
+        self._active_order = [pid for pid in self._category_by_pid if pid in self._active_by_pid]
+        self._active_order.extend(sorted(self._active_by_pid.keys() - self._category_by_pid.keys()))
 
         self._quarantined_by_pid: Dict[str, Dict[str, Any]] = {
             _validate_non_empty_id(pid, label="quarantined offer product_id"): copy.deepcopy(dict(entry))
@@ -422,6 +421,22 @@ class InMemoryOfferRepository:
         return len(self._quarantined_by_pid)
 
 
+def _observation_date(point: Dict[str, Any]) -> date:
+    observed_date = _parse_date_arg(point.get("observed_date"), "observed_date")
+    return observed_date or date(int(point["year"]), int(point["month"]), 1)
+
+
+def _observation_order(point: Dict[str, Any]) -> Tuple[date, float]:
+    observed_date = _observation_date(point)
+    observed_at = point.get("observed_at")
+    if not observed_at:
+        return observed_date, float("-inf")
+    stamp = observed_at if isinstance(observed_at, datetime) else datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return observed_date, stamp.timestamp()
+
+
 class InMemoryPriceHistoryRepository:
     """Indexed in-memory repository storing chronological historical price points."""
 
@@ -435,22 +450,16 @@ class InMemoryPriceHistoryRepository:
         available: bool = True,
     ) -> None:
         self._available = bool(available)
+        self._currency = currency
+        self._data_origin = data_origin
         raw_active = DEMO_PRICE_HISTORY if active_series is None else active_series
         raw_quarantined = QUARANTINED_PRICE_HISTORY if quarantined_series is None else quarantined_series
 
         self._active_by_pid: Dict[str, List[Dict[str, Any]]] = {}
         for pid, points in raw_active.items():
             clean_pid = _validate_non_empty_id(pid, label="history product_id")
-            normalized = []
-            for pt in points:
-                item = copy.deepcopy(dict(pt))
-                # Preserve honest gaps cleanly: never invent missing retailer identity
-                item.setdefault("retailer", None)
-                item.setdefault("currency", currency)
-                item.setdefault("data_origin", data_origin)
-                item.setdefault("verification_status", "unverified")
-                normalized.append(item)
-            normalized.sort(key=lambda pt: (int(pt["year"]), int(pt["month"])))
+            normalized = [self._serialize_point(pt) for pt in points]
+            normalized.sort(key=_observation_order)
             self._active_by_pid[clean_pid] = normalized
 
         self._quarantined_by_pid: Dict[str, Dict[str, Any]] = {}
@@ -458,12 +467,20 @@ class InMemoryPriceHistoryRepository:
             clean_pid = _validate_non_empty_id(pid, label="quarantined history product_id")
             q_copy = copy.deepcopy(dict(q_entry))
             if isinstance(q_copy.get("history"), list):
-                q_copy["history"].sort(key=lambda pt: (int(pt["year"]), int(pt["month"])))
+                q_copy["history"].sort(key=_observation_order)
             self._quarantined_by_pid[clean_pid] = q_copy
 
     def _ensure_available(self) -> None:
         if not self._available:
             raise DataSourceUnavailableError("In-memory price history repository is marked unavailable.")
+
+    def _serialize_point(self, point: Dict[str, Any]) -> Dict[str, Any]:
+        result = copy.deepcopy(dict(point))
+        result.setdefault("retailer", None)
+        result.setdefault("currency", self._currency)
+        result.setdefault("data_origin", self._data_origin)
+        result.setdefault("verification_status", "unverified")
+        return result
 
     def get_history(
         self,
@@ -480,31 +497,29 @@ class InMemoryPriceHistoryRepository:
         end_d = _parse_date_arg(end_date, "end_date")
         if start_d is not None and end_d is not None and start_d > end_d:
             raise InvalidRepositoryQueryError("start_date cannot be after end_date.")
-        if retailer is not None and not isinstance(retailer, str):
-            raise InvalidRepositoryQueryError("retailer filter must be a string.")
-        retailer_low = retailer.strip().lower() if retailer and retailer.strip() else None
+        retailer_low = _validate_optional_string_filter(retailer, "retailer")
 
         points = self._active_by_pid.get(pid)
-        if points is None and include_quarantined and pid in self._quarantined_by_pid:
+        quarantined = points is None and include_quarantined and pid in self._quarantined_by_pid
+        if quarantined:
             points = self._quarantined_by_pid[pid].get("history", [])
         if not points:
             return []
 
-        start_ym = (start_d.year, start_d.month) if start_d is not None else None
-        end_ym = (end_d.year, end_d.month) if end_d is not None else None
-
         result: List[Dict[str, Any]] = []
         for pt in points:
-            ym = (int(pt["year"]), int(pt["month"]))
-            if start_ym is not None and ym < start_ym:
+            observed_date = _observation_date(pt)
+            monthly = pt.get("observation_granularity", "month") == "month"
+            lower_bound = start_d.replace(day=1) if start_d is not None and monthly else start_d
+            if lower_bound is not None and observed_date < lower_bound:
                 continue
-            if end_ym is not None and ym > end_ym:
+            if end_d is not None and observed_date > end_d:
                 continue
             if retailer_low is not None:
                 pt_ret = pt.get("retailer")
                 if not pt_ret or str(pt_ret).strip().lower() != retailer_low:
                     continue
-            result.append(copy.deepcopy(pt))
+            result.append(self._serialize_point(pt) if quarantined else copy.deepcopy(pt))
         return result
 
     def get_histories_by_product_ids(
@@ -517,10 +532,16 @@ class InMemoryPriceHistoryRepository:
     ) -> Dict[str, List[Dict[str, Any]]]:
         self._ensure_available()
         cleaned = _validate_id_sequence(product_ids)
+        # Validate shared filters even when there is no matching product.
+        start_d = _parse_date_arg(start_date, "start_date")
+        end_d = _parse_date_arg(end_date, "end_date")
+        if start_d is not None and end_d is not None and start_d > end_d:
+            raise InvalidRepositoryQueryError("start_date cannot be after end_date.")
+        _validate_optional_string_filter(retailer, "retailer")
         return {
-            pid: self.get_history(pid, retailer=retailer, start_date=start_date, end_date=end_date)
+            pid: points
             for pid in cleaned
-            if pid in self._active_by_pid
+            if (points := self.get_history(pid, retailer=retailer, start_date=start_d, end_date=end_d))
         }
 
     def get_quarantined_history(self, product_id: str) -> Optional[Dict[str, Any]]:
@@ -528,6 +549,14 @@ class InMemoryPriceHistoryRepository:
         pid = _validate_non_empty_id(product_id, label="product_id")
         entry = self._quarantined_by_pid.get(pid)
         return copy.deepcopy(entry) if entry is not None else None
+
+    def count_history_points_by_product_ids(self, product_ids: Sequence[str]) -> Dict[str, int]:
+        """Summarize active observations without copying their payloads."""
+        self._ensure_available()
+        return {
+            pid: len(self._active_by_pid[pid]) for pid in _validate_id_sequence(product_ids)
+            if self._active_by_pid.get(pid)
+        }
 
     def get_quarantined_by_product_ids(self, product_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
         self._ensure_available()

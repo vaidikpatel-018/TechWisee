@@ -583,21 +583,42 @@ class Step3RepositoryTests(unittest.TestCase):
         spied.products.calls.clear()
         spied.offers.calls.clear()
         search_catalog("iPhone 16 Pro", repositories=spied)
+        self.assertEqual(spied.products.calls.get("list_all"), 1)
+        self.assertEqual(spied.products.calls.get("list_by_category", 0), 0)
         self.assertLessEqual(spied.offers.calls.get("get_offers_by_product_ids", 0), 1)
         self.assertEqual(spied.offers.calls.get("get_variant_offers", 0), 0)
 
         spied.products.calls.clear()
         spied.offers.calls.clear()
-        list_price_radar_highlights(repositories=spied)
+        all_radar = list_price_radar_highlights(repositories=spied)
         self.assertEqual(spied.offers.calls.get("list_active_variant_entries"), 1)
         self.assertEqual(spied.products.calls.get("get_by_ids"), 1)
         self.assertEqual(spied.products.calls.get("get_by_id", 0), 0)
         self.assertEqual(spied.offers.calls.get("get_variant_offers", 0), 0)
+        self.assertEqual(spied.offers.calls.get("count_active_variants"), 1)
+        with patch.object(
+            spied.offers, "list_active_variant_entries", wraps=spied.offers.list_active_variant_entries,
+        ) as active_entries:
+            scoped = list_price_radar_highlights("laptops", repositories=spied)
+        active_entries.assert_called_once_with(category_ids=["laptops"])
+        self.assertEqual(scoped["total_catalog_covered"], all_radar["total_catalog_covered"])
+        self.assertEqual(scoped["items"], [item for item in all_radar["items"] if item["product"]["category"] == "laptops"])
 
         spied.products.calls.clear()
         spied.offers.calls.clear()
         spied.price_history.calls.clear()
-        get_todays_discoveries(repositories=spied)
+        with (
+            patch.object(spied.offers, "get_offers_by_product_ids", wraps=spied.offers.get_offers_by_product_ids) as offers,
+            patch.object(spied.price_history, "get_histories_by_product_ids", wraps=spied.price_history.get_histories_by_product_ids) as histories,
+        ):
+            discoveries = get_todays_discoveries(repositories=spied)
+            candidates = offers.call_args.args[0]
+            self.assertEqual(candidates, histories.call_args.args[0])
+            self.assertLess(len(candidates), base.products.count())
+            self.assertEqual(len(candidates), len(set(candidates)))
+            self.assertTrue({
+                item["product"]["id"] for picks in discoveries["buckets"].values() for item in picks
+            }.issubset(candidates))
         self.assertEqual(spied.products.calls.get("list_all"), 1)
         self.assertEqual(spied.offers.calls.get("get_offers_by_product_ids"), 1)
         self.assertEqual(spied.price_history.calls.get("get_histories_by_product_ids"), 1)

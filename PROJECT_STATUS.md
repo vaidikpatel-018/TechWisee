@@ -9,18 +9,20 @@
 | Phase 2.2 Step 3 | Typed repository interfaces, memory adapters, and dependency injection committed in `171c15d`. |
 | Phase 2.2 Step 4B | PostgreSQL 17 schema, Alembic migration, roles, read repositories, and integration coverage committed in `52d673473cbe3219e01ea3de977b707c07b0edad`. |
 | Phase 2.2 Step 4C | Transactional demo migration, seed integrity, and final live PostgreSQL verification complete. |
+| Step 5A | Comprehensive backend parity and deterministic ordering complete and verified on PostgreSQL 17.12. |
+| Step 5B | Performance optimization and scalability verification complete at 126, 3,000, and 10,000 variants. The final suite passed 148 of 148 tests. |
 
 ## Step 4C checkpoint
 
 - The checkpoint builds on Step 4B commit `52d673473cbe3219e01ea3de977b707c07b0edad` and includes the Step 4C migration package, test safeguards, regression coverage, and project documentation.
 - Step 4C uses seed version `step4c_demo_seed_v1`. The code builds a deterministic manifest from canonical data, preserves product IDs and catalog order, and implements locked transactional seeding, idempotent reapply, read-only verification and rollback preview, and seed-specific rollback with audit retention.
-- Memory remains the default backend. The development seed passed read-only verification, and the current complete suite passed 136 tests.
+- Memory remains the default backend. The development seed passed read-only verification, and the Step 4C full suite passed 136 tests.
 
 ## Interrupted corrections
 
 - The latest pre-onboarding edits by file modification time were to [README.md](README.md) and [.gitignore](.gitignore). The README adds Step 4C seed counts, command and role guidance, test instructions, and the brand-ordering caveat. The ignore rules cover the local `Book.xlsx` and generated pilot outputs. Both pilot artifacts are present.
 - The migration package and the two Step 4C test files have earlier modification times. The Step 4B commit has none of these files, so their individual edits cannot be attributed to the interrupted session from the available Git history.
-- A backend parity item is already visible in source. Memory sorts brand names with Python, and PostgreSQL orders them using database collation. Review whether the order matters to the API in Step 5.
+- The brand ordering difference identified during onboarding was resolved in Step 5A.
 
 ## Step 4C database test safety
 
@@ -62,6 +64,54 @@
 - Read-only repeatable-read snapshots of all 12 development tables matched before and after. The combined SHA-256 was `2ed94ec2521cfc88e63966a47c1cda0f3346ee762449eac4ab316f20fe68b474`. Alembic revision `0001_initial_postgresql_schema` and the completed `step4c_demo_seed_v1` run were unchanged. The read-only development CLI verification returned `ok: true` and confirmed the manifest and product ID checksums, seed lineage, evaluation round-trip, and quarantine isolation. There were no development writes.
 - `Book.xlsx` matched SHA-256 `2AE19E686326041E38174F08C9003C0D31C6B36BFFCAEB8E6B773C9948CC48E5`. The generated pilot outputs and `.env` matched their preflight fingerprints. All protected local files remain ignored and unstaged.
 
-## Next checkpoint
+## Step 5A backend parity and ordering
 
-Step 5 covers comprehensive memory and PostgreSQL parity, ordering and collation behavior, and performance verification. Step 4C completed representative live smoke coverage.
+- The test suite starts from Step 4C commit `7362577395256f20e2a5f4cc486570d86956f6e0` and seeds once through the existing guarded test infrastructure. It compared all product details, all categories, both serializers, filters, pagination, the 16 survey baselines, mandatory wireless and budget relaxation, search and comparison, price intelligence, Discoveries, and HTTP 400/404/503 behavior. Synthetic fixtures exercised Unicode names, NULL catalogue positions, equal-price and equal-score ties, and mixed-granularity history.
+- PostgreSQL now orders brand display names and product ID ties with explicit `C` collation. Memory offer pages now use catalogue order. Batch offers and history retain first requested ID order, including when active and quarantined offers are mixed. Filtered history batches omit empty matches, chronological sorting handles exact dates and timestamp offsets, and opted-in quarantined points use the same currency and trust defaults. The repository availability filter excludes explicit unknown stock on both backends. This leaves the existing Price Radar presentation and recommendation scoring intact.
+- Expected PostgreSQL additions include variant identity, INR currency and trust metadata, listing IDs, structured stock state, and observation granularity and provenance. Tests validate these additions before comparing payloads. Ordering is independent of database locale, while Unicode case folding outside the exercised brand names still depends on the persisted PostgreSQL normalized brand key. Eligibility for future records lacking rating, review count, or reference price needs an explicit search and Discoveries contract before external ingestion.
+- The guarded Step 5A suite passed 10 tests in 8.179 s. Full discovery (`python -B -m unittest discover -s tests -v`) passed 146 tests in 36.059 s. Both had zero failures, errors, and skips. Development and test OIDs were verified separately, and the development fingerprint `2ed94ec2521cfc88e63966a47c1cda0f3346ee762449eac4ab316f20fe68b474` matched before and after across all 12 tables. The Alembic fingerprint, workbook, generated pilot outputs, and `.env` also matched.
+
+### Preliminary performance
+
+Local Flask test client, 126 seeded products, median of three requests after one warm-up per backend and route. SQL counts come from SQLAlchemy cursor events and exclude pool pre-ping and the raw test checkout identity query. Each PostgreSQL request used one checkout, with zero connections left checked out after each response. These measurements cover local request execution and do not establish production latency or scalability.
+
+| Request | PostgreSQL SQL statements | Memory median (ms) | PostgreSQL median (ms) |
+| --- | ---: | ---: | ---: |
+| Catalogue, limit 10 | 4 | 1.29 | 16.06 |
+| MacBook Air detail | 4 | 0.96 | 6.43 |
+| Typo search | 7 | 27.53 | 64.05 |
+| Laptop recommendations | 3 | 1.81 | 8.19 |
+| Price Radar highlights | 8 | 3.44 | 18.12 |
+| Discoveries | 6 | 16.58 | 50.67 |
+
+- The typed repositories and injected read-only request session keep evaluations, offers, and history batched. The sampled query counts showed no per-product query fan-out. At the Step 5A checkpoint, search ranked a fully serialized pool and could reload its anchor category. Discoveries loaded all candidate offers and histories, and Radar issued a separate coverage count. Unfiltered listings serialized the SQL page. Ranked listings and offer-bundle pagination sliced after loading candidates.
+- Existing indexes support active category listing, category/brand selection, active offers by variant, and active history by variant/date. Cross-category ordering with `C` ID ties, deep offsets, aggregate metadata, and brand/price combinations need execution plans at higher volumes before evaluating index changes.
+
+## Step 5B performance and readiness
+
+The completed Step 5B benchmark compared memory and PostgreSQL on 126 demo variants and synthetic workloads of 3,000 and 10,000 variants. The larger workloads included 9,000 and 30,000 offers, with up to 270,000 historical observations. The benchmark evidence records measured before-and-after results, sample sizes, workload distributions, query plans, and bounded concurrency behavior. [Benchmark methodology and findings](docs/benchmarks/step-5b.md) · [Full comparison CSV](docs/benchmarks/step-5b-comparison.csv)
+
+Search now reuses its loaded candidate pool and caches repeated fuzzy comparisons. Discoveries enriches only eligible candidates and counts active observations in batches. PostgreSQL pages variant IDs before loading offers, and category Radar uses scoped reads. At 10,000 variants, median PostgreSQL offer paging fell from 1,846 ms to 57 ms and category Radar from 5.20 s to 0.57 s. At 3,000 variants with 270,000 historical observations, Discoveries fell from 13.46 s to 1.17 s. A global Radar coverage-count trial was withdrawn after a paired retest measured higher P95.
+
+### Verification and readiness
+
+| Command | Passed | Failures | Errors | Skips | Time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `python -B -m unittest discover -s tests -p test_repositories_step3.py -q` | 8 | 0 | 0 | 0 | 0.387 s |
+| `python -B -m unittest discover -s tests -p test_postgres_parity_step5a.py -v` | 12 | 0 | 0 | 0 | 34.583 s |
+| `python -B -m unittest discover -s tests -v` | 148 | 0 | 0 | 0 | 164.417 s |
+
+Live runs verified all three roles on `techwisee_test` (OID 16396), with `techwisee` (OID 16393) separate on the same server. Both guarded database suites ran without skips. The disposable database had zero residual synthetic records and zero other sessions after testing. Step 5A comparisons still cover all 126 IDs and both serializers, search tiers, scores and recommendations, comparison, price intelligence, Discoveries, quarantine, and additive PostgreSQL metadata. Added coverage exercises selection of complete offer bundles after paging, active history counts, search candidate reuse, eligible Discovery enrichment, and global coverage reporting on category Radar.
+
+Read-only snapshots of all 12 development tables and Alembic matched before and after. The combined table fingerprint was `2ed94ec2521cfc88e63966a47c1cda0f3346ee762449eac4ab316f20fe68b474`. Read-only CLI verification passed for the existing seed, manifest SHA-256 `afe53383cac528faaa8383b3cc69f2bd7889108e747d7495347f9438621da4f8`, and product ID SHA-256 `81753beeb937e913b4f5278d2893e00dc377aec560589b56d1d322901ae6f850`. `Book.xlsx` retained SHA-256 `2AE19E686326041E38174F08C9003C0D31C6B36BFFCAEB8E6B773C9948CC48E5`. The three generated pilot outputs and `.env` matched their initial fingerprints. All protected files remain ignored and unstaged. Memory remains the default runtime backend.
+
+The guarded repository and schema are ready to support a controlled Step 6 ingestion pilot after approval. The test fixture exercised 10,000 variants and 30,000 offers, including bounded paging, and a separate 3,000-variant fixture exercised 270,000 history rows. External ingestion still needs validation of source trust and lineage, deduplication and retry policy, and eligibility for unrated products or products without reference prices. The benchmark used bulk-generated synthetic rows, so it does not establish real ingestion throughput or reliability. Broad search and Discoveries still serialize the catalogue, and global Radar returned 9,800 complete cards at 10,000 variants. Establish acceptable payloads and sustained latency under representative production traffic before a wider rollout.
+
+### Outstanding technical debt
+
+- Bound large global Price Radar responses and measure broad search and Discoveries latency against representative catalogue data.
+- Investigate whether the active evaluation queries can use the existing partial index before considering a new one.
+- Measure sustained concurrency, pool wait and recovery, and concurrent read and ingestion workloads.
+- Validate real-source reliability, trust and lineage, deduplication, and retries in the pilot.
+
+The next milestone is Step 6, a controlled real-world data ingestion pilot. Memory remains the default backend.
