@@ -418,12 +418,12 @@ def compute_budget_tradeoff_adjustment(
     """
     if effective_price is None or target_price is None or target_price <= 0:
         return {
-            "within_target": True,
-            "within_permitted": True,
+            "within_target": True if effective_price is not None else None,
+            "within_permitted": True if effective_price is not None else None,
             "in_flexible_band": False,
             "stretch_penalty_pts": 0.0,
             "value_bonus_pts": 0.0,
-            "price_delta": 0.0,
+            "price_delta": 0.0 if effective_price is not None else None,
         }
 
     delta = float(effective_price - target_price)

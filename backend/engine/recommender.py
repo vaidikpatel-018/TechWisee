@@ -40,6 +40,13 @@ from backend.repositories import (
     resolve_repositories,
 )
 
+# Provisional engineering heuristic, pending empirical calibration.
+MIN_EXTERNAL_EVIDENCE_COVERAGE = 0.5
+
+
+def _is_external(product: Dict[str, Any]) -> bool:
+    return product.get("is_demo") is False or product.get("data_origin") == "external"
+
 
 def recommend_products(
     category_id: str,
@@ -126,6 +133,32 @@ def recommend_products(
     constraints = extract_constraints(category_id, answers, flags, budget_info)
     eval_result = evaluate_constraints(products, price_map, constraints)
     passed_products = eval_result["passed_products"]
+    preferred_brands = set(profile.get("preferred_brands") or [])
+    prioritize_value = answers.get("priority") == "value"
+
+    def score_for_recommendation(product):
+        external = _is_external(product)
+        if external and product.get("spec_verification") != "verified":
+            return None
+        tradeoff = compute_budget_tradeoff_adjustment(
+            effective_price=price_map[product["id"]].get("effective_price"),
+            target_price=budget_info.get("target_price"),
+            permitted_max_price=budget_info.get("permitted_max_price"),
+            budget_strict=bool(budget_info["budget_strict"]),
+            prioritize_value=prioritize_value,
+        )
+        scoring = score_candidate(
+            product=product,
+            category_id=category_id,
+            answers=answers,
+            weights=weights,
+            preferred_brands=preferred_brands,
+            budget_tradeoff=tradeoff,
+            config=DEFAULT_SCORING_CONFIG,
+        )
+        if external and scoring["evidence_coverage"] < MIN_EXTERNAL_EVIDENCE_COVERAGE:
+            return None
+        return scoring, tradeoff
 
     # Structured conflict diagnostics whenever 0 products satisfy all constraints
     if not passed_products:
@@ -148,7 +181,8 @@ def recommend_products(
             })
 
         near_matches = sorted(
-            eval_result["near_matches"],
+            (item for item in eval_result["near_matches"]
+             if not _is_external(item["product"]) or score_for_recommendation(item["product"]) is not None),
             key=lambda item: (
                 item["gap_count"],
                 abs(
@@ -211,8 +245,6 @@ def recommend_products(
             },
         }
 
-    preferred_brands = set(profile.get("preferred_brands") or [])
-    prioritize_value = answers.get("priority") == "value"
     scored_items: List[tuple[float, float, Dict[str, Any]]] = []
 
     for p in passed_products:
@@ -220,22 +252,10 @@ def recommend_products(
         price_info = price_map[pid]
         eff_price = price_info.get("effective_price")
 
-        tradeoff = compute_budget_tradeoff_adjustment(
-            effective_price=eff_price,
-            target_price=budget_info.get("target_price"),
-            permitted_max_price=budget_info.get("permitted_max_price"),
-            budget_strict=bool(budget_info["budget_strict"]),
-            prioritize_value=prioritize_value,
-        )
-        scoring = score_candidate(
-            product=p,
-            category_id=category_id,
-            answers=answers,
-            weights=weights,
-            preferred_brands=preferred_brands,
-            budget_tradeoff=tradeoff,
-            config=DEFAULT_SCORING_CONFIG,
-        )
+        scored = score_for_recommendation(p)
+        if scored is None:
+            continue
+        scoring, tradeoff = scored
         explanation = build_product_explanation(
             category_id=category_id,
             product=p,
@@ -277,9 +297,22 @@ def recommend_products(
         "category_id": category_id,
         "profile": profile,
         "total_catalog_count": len(products),
-        "matched_count": len(passed_products),
+        "matched_count": len(scored_items),
         "recommendations": top_items,
-        "fallback": {"triggered": False},
+        "fallback": {"triggered": False} if top_items else {
+            "triggered": True,
+            "reason": "insufficient_evidence",
+            "message": "There is not enough verified product evidence to recommend a reliable match.",
+            "active_constraints": [],
+            "diagnostics": [],
+            "relaxed_alternatives": [],
+            "relaxed_constraints": [],
+            "preview_only": False,
+            "strict_budget_enforced_in_preview": bool(budget_info["budget_strict"] and not allow_budget_violation_preview),
+            "near_match_count": 0,
+            "budget_excluded_near_match_count": 0,
+            "requires_explicit_approval": False,
+        },
         "methodology": {
             "algorithm_version": ALGORITHM_VERSION,
             "engine": "TechWisee Weighted Utility Engine (Capability Filtering + Domain Utility Curves + Evidence Coverage)",

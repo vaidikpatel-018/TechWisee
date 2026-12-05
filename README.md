@@ -258,3 +258,29 @@ Step 6 is a controlled real-world data ingestion pilot. It will validate source 
 - **Checksum Mismatch or Seed Conflict on `apply`**: If source demo files changed intentionally, explicitly preview and roll back the previous demo seed before applying a new `seed_version`; never force-overwrite modified or external records.
 
 > **Transparency Note**: All built-in catalogue products, specifications, reference prices (`demo_reference` / `importer_estimate`), historical monthly price series, illustrative ratings, and retailer Price Radar offers are **unverified illustrative demonstration data** (`is_demo: true`, `data_origin: "demo"`, placeholder `example.com` URLs). Nothing in the built-in demonstration dataset is claimed to be independently verified live retail or manufacturer-audited data. The recommendation engine uses deterministic category weights, domain-anchored diminishing-returns curves, and explicit specification coverage adjustments rather than a trained machine learning model.
+
+## Catalogue ingestion dry run (Step 6C)
+
+Run the dry run on up to 10 permitted local laptop and smartphone records. The command reads the input and writes a validation report to stdout.
+
+```powershell
+python -B -m backend.normalization.ingestion_cli path/to/local-manifest.json
+```
+
+The manifest is an object with a `sources` array. Each source has a `policy` object and a `records` array.
+
+- A `policy` supplies `source_id`, `licence`, `allowed_operations`, `attribution`, and `policy_reference`. Allowed operations are `inspect`, `normalize`, and `publish`. Set `kind` to `oem`, `authorized_feed`, or `reference`, and record an upstream rights review with `upstream_reviewed` when applicable. Publication for selected CC BY-SA 4.0 fields also requires `--publication-licence CC-BY-SA-4.0`.
+- Each record supplies `external_record_key`, `revision`, `retrieved_at` with a timezone, a public HTTPS `source_url`, and a flat `fields` object. Identity fields are `category`, `brand`, `model`, `mpn`, `gtin`, and `region_code`. Use `mpn` for a manufacturer orderable part number and use a country code for `region_code` only when supported. Specifications use the keys in [the category schemas](backend/categories/spec_schemas.py) and their documented units. A numeric value uses the unit declared by its field key. The `resolution_label` field accepts dimensions such as `1920x1200`.
+- Optional `evidence` maps supplied field keys to an evidence `source_url`, a `locator`, a `scope` (`family`, `configuration`, or `exact_variant`), and a timezone-aware `verified_at` when checked. Exact identity requires reviewed OEM or authorized feed evidence tying the identifier, market, and configuration together. Publisher verification flags and shared hardware model codes do not establish an exact Indian retail SKU.
+
+The report includes deterministic record, candidate, and run keys, match groups, field states, field-level source evidence, conflicts for quarantine, and publication blockers. Exact variants require a verified OEM or authorized-feed MPN or GTIN tied to the market and configuration. Rows with an identifier and matching core specs can remain provisional when that link is missing. Conflicting observations are quarantined. Publication requires complete required specs, exact evidence for selected fields, and cleared source rights. Replaying the same manifest produces identical JSON. A retrieval timestamp change alone leaves the idempotency keys stable.
+
+Specification intake leaves price, rating, review count, and evaluations unset. Maintain independently sourced INR price evidence with its price type and observation date. Use synthetic fixtures or permitted evidence, with TechAPI restricted to bounded local review. Resolving a publication blocker reports eligibility only. The CLI operates entirely on local files and writes its report to stdout.
+
+External products need verified specs and at least **50% weighted evidence coverage** for recommendations and relaxed previews. This is a provisional engineering heuristic. It has yet to be empirically calibrated. Missing prices and ratings remain explicit in the catalogue and comparison, and a product with unknown pricing cannot satisfy a budget constraint. The memory backend stays the default.
+
+```powershell
+python -B -m unittest discover -s tests -p test_ingestion_step6c.py -v
+python -B -m unittest discover -s tests -p test_catalog_migration.py -v
+python -B -m unittest discover -s tests -p test_repositories_step3.py -v
+```

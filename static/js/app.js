@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { icon } from './icons.js';
 import {
   escapeHtml,
-  formatINR,
+  formatProductPrice,
   persistState,
   resetConsultation,
   sanitizeAnswersForCategory,
@@ -826,7 +826,7 @@ function updateSearchBody() {
               </div>
             </div>
             <div class="search-row-actions">
-              <span class="search-row-price">${formatINR(p.price)}</span>
+              <span class="search-row-price">${formatProductPrice(p)}</span>
               <button
                 type="button"
                 class="btn btn-secondary btn-sm ${isCompared ? 'is-active' : ''}"

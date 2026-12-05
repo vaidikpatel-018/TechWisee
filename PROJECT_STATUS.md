@@ -13,6 +13,7 @@
 | Step 5B | Performance optimization and scalability verification complete at 126, 3,000, and 10,000 variants. The final suite passed 148 of 148 tests. |
 | Step 6A | Retired the pricing dashboards and related UI controls. Verified with 122 offline tests and desktop and mobile browser smoke checks. |
 | Step 6B | Completed a bounded source feasibility review. Manufacturer evidence is the proposed basis for Indian retail identity. |
+| Step 6C | Local-only multi-source intake and sparse external catalogue compatibility verified with 133 offline tests. |
 
 ## Step 4C checkpoint
 
@@ -126,4 +127,10 @@ The existing pricing APIs, engines, tables, and demo catalogue were preserved. A
 
 - TechAPI's software is MIT and its dataset and generated JSON API are CC BY-SA 4.0. The 15-laptop and 15-smartphone sample contained no GTINs or independently established exact Indian retail SKUs. Four smartphone records named India in market metadata. The review found overlapping Galaxy A57 family records and an ASUS processor conflict. The provider's verification flag and upstream citations are evidence to review. PhoneDB redistribution permission remains unresolved, and media rights are file-specific. [TechAPI dataset license](https://github.com/GetTechAPI/TechAPI/blob/main/data/LICENSE.md) · [TechAPI documentation](https://gettechapi.github.io/TechAPI/)
 - CoreInfo documents public JSON and attributed citation. The scope of permission for persistent normalization and catalogue publication remains open. The review covered documentation and retrieved zero product records. [CoreInfo](https://www.coreinfos.in/) · [Terms](https://www.coreinfos.in/terms)
-- Icecat remains paused after misses on the tested Indian SKUs and unresolved display and redistribution questions. Step 6C will focus on a read-only foundation using bounded local fixtures, OEM evidence tied to the actual configuration, and distinct specification and pricing sources. Memory remains the default backend.
+- Icecat remains paused after misses on the tested Indian SKUs and unresolved display and redistribution questions.
+
+## Step 6C ingestion foundation
+
+- The source adapter and local CLI review up to 10 laptop and smartphone records. They report normalized field states, field-level provenance, stable idempotency keys, exact and provisional identity, ambiguous records, duplicates, conflicts for quarantine, and publication blockers. Publication requires exact evidence for selected fields, cleared source rights, and any applicable share-alike output licence.
+- Price, rating, review count, and evaluations stay unset in specification intake. Catalogue search and comparison support missing facts. External recommendations and relaxed previews require verified specifications and at least 50% weighted evidence coverage. That threshold is a provisional engineering heuristic and has yet to be empirically calibrated.
+- The 133 offline regressions preserved all 126 demo products, all 16 recommendation baselines, and the memory backend default. The local dry run has no database or publishing operation. Transactional external ingestion remains pending.

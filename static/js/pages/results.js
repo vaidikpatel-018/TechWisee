@@ -1,7 +1,7 @@
 import { getCategoryDisplayName } from '../components/product_card.js';
 import { icon } from '../icons.js';
 import { formatSpecValue, humanizeSpecKey } from '../specs.js';
-import { escapeHtml, formatINR, store } from '../state.js';
+import { escapeHtml, formatINR, formatProductPrice, store } from '../state.js';
 
 function getSpecChips(product, catDetail) {
   const keys = (catDetail && catDetail.spec_highlights) || Object.keys(product.specs).slice(0, 5);
@@ -19,6 +19,12 @@ function getSpecChips(product, catDetail) {
     })
     .filter(Boolean)
     .slice(0, 5);
+}
+
+function sortKnownNumbers(a, b, direction) {
+  if (!Number.isFinite(a)) return Number.isFinite(b) ? 1 : 0;
+  if (!Number.isFinite(b)) return -1;
+  return direction * (a - b);
 }
 
 function filterAndSortItems(res) {
@@ -51,11 +57,11 @@ function filterAndSortItems(res) {
   }
 
   if (store.sortBy === 'price_asc') {
-    items.sort((a, b) => (a.effective_price ?? a.price ?? 0) - (b.effective_price ?? b.price ?? 0));
+    items.sort((a, b) => sortKnownNumbers(a.effective_price ?? a.price, b.effective_price ?? b.price, 1));
   } else if (store.sortBy === 'price_desc') {
-    items.sort((a, b) => (b.effective_price ?? b.price ?? 0) - (a.effective_price ?? a.price ?? 0));
+    items.sort((a, b) => sortKnownNumbers(a.effective_price ?? a.price, b.effective_price ?? b.price, -1));
   } else if (store.sortBy === 'rating_desc') {
-    items.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    items.sort((a, b) => sortKnownNumbers(a.rating, b.rating, -1));
   } else {
     items.sort((a, b) => (a.rank || a._matchRank) - (b.rank || b._matchRank));
   }
@@ -103,12 +109,10 @@ export function renderResultsCards(res) {
                 <div>
                   <div class="rec-meta-row">
                     <span class="rec-brand">${escapeHtml(p.brand)} &middot; ${escapeHtml(catName)}</span>
-                    <span
-                      class="product-card-rating"
-                      title="Illustrative catalogue rating (${p.review_count} demo entries) — not verified customer reviews"
-                    >
-                      ${icon('star', 13)} ${p.rating} <span class="rating-demo-tag">Demo (${p.review_count})</span>
-                    </span>
+                    ${Number.isFinite(p.rating) ? `<span class="product-card-rating"
+                      ${p.is_demo === false ? '' : 'title="Illustrative catalogue rating — not verified customer reviews"'}>
+                      ${icon('star', 13)} ${p.rating}${p.is_demo === false ? '' : ` <span class="rating-demo-tag">Demo${Number.isFinite(p.review_count) ? ` (${p.review_count})` : ''}</span>`}
+                    </span>` : ''}
                   </div>
                   <h2 class="rec-title">
                     <button type="button" class="product-card-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
@@ -137,16 +141,18 @@ export function renderResultsCards(res) {
 
               <div class="rec-aside">
                 <div>
-                  <div class="price-block">${p.effective_price || p.price ? formatINR(p.effective_price ?? p.price) : 'Price unavailable'}</div>
-                  <div class="demo-price-note">${
+                  <div class="price-block">${formatProductPrice(p)}</div>
+                  ${Number.isFinite(p.effective_price ?? p.price) ? `<div class="demo-price-note">${
                     p.price_resolution?.is_verified_offer
                       ? `Verified Retailer Listing (${escapeHtml(p.price_resolution.retailer || 'External')}${p.price_resolution.last_verified ? ` &middot; Verified ${escapeHtml(p.price_resolution.last_verified)}` : ''})`
-                      : p.price_resolution?.is_stale_fallback
-                        ? `Demo Reference Price (prior external quote${p.price_resolution.last_verified ? ` dated ${escapeHtml(p.price_resolution.last_verified)}` : ''} stale)`
-                        : p.reference_price_type === 'importer_estimate'
-                          ? 'Estimated Import Price (Demo)'
-                          : 'Demo Reference Price (INR)'
-                  }</div>
+                      : p.is_demo === false
+                        ? `Reference price ${formatINR(p.price)}`
+                        : p.price_resolution?.is_stale_fallback
+                          ? `Demo Reference Price (prior external quote${p.price_resolution.last_verified ? ` dated ${escapeHtml(p.price_resolution.last_verified)}` : ''} stale)`
+                          : p.reference_price_type === 'importer_estimate'
+                            ? 'Estimated Import Price (Demo)'
+                            : 'Demo Reference Price (INR)'
+                  }</div>` : ''}
                 </div>
 
                 <div class="rec-actions">
@@ -163,7 +169,7 @@ export function renderResultsCards(res) {
                   >
                     ${icon(isCompared ? 'check' : 'git-compare', 14)} ${isCompared ? 'In Compare List' : 'Add to Compare'}
                   </button>
-                  <button
+                  ${p.purchase_url && p.is_demo !== false ? `<button
                     type="button"
                     class="btn btn-ghost btn-sm"
                     data-action="demo-purchase-link"
@@ -171,7 +177,7 @@ export function renderResultsCards(res) {
                     data-name="${escapeHtml(p.full_name)}"
                   >
                     Retail Info (Demo) ${icon('external-link', 13)}
-                  </button>
+                  </button>` : ''}
                 </div>
               </div>
             </article>
@@ -198,6 +204,20 @@ export function renderResults() {
 
   const profile = res.profile;
   const fallback = res.fallback || { triggered: false };
+
+  if (fallback.reason === 'insufficient_evidence') {
+    return `
+      <section class="results-shell">
+        <div class="container">
+          <div class="profile-card">
+            <h1 class="section-title">No reliable matches yet</h1>
+            <p>${escapeHtml(fallback.message)}</p>
+            <button type="button" class="btn btn-secondary" data-action="browse-category" data-category="${escapeHtml(res.category_id)}">Browse products</button>
+          </div>
+        </div>
+      </section>
+    `;
+  }
 
   if (fallback.triggered) {
     return `
@@ -275,7 +295,7 @@ export function renderResults() {
                     </div>
                     <div class="rec-body">
                       <div>
-                        <span class="rec-brand">${escapeHtml(p.brand)} &middot; Demo Data</span>
+                        <span class="rec-brand">${escapeHtml(p.brand)}${p.is_demo === false ? '' : ' &middot; Demo Data'}</span>
                         <h3 class="rec-title">
                           <button type="button" class="product-card-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
                             ${escapeHtml(p.full_name)}
@@ -291,8 +311,10 @@ export function renderResults() {
                     </div>
                     <div class="rec-aside">
                       <div>
-                        <div class="price-block">${p.price ? formatINR(p.price) : 'Price unavailable'}</div>
-                        <div class="demo-price-note">${p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>
+                        <div class="price-block">${formatProductPrice(p)}</div>
+                        ${Number.isFinite(p.price) ? `<div class="demo-price-note">${p.is_demo === false
+                          ? `Reference price ${formatINR(p.price)}`
+                          : p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>` : ''}
                       </div>
                       <button type="button" class="btn btn-primary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">View Details</button>
                     </div>
@@ -340,7 +362,7 @@ export function renderResults() {
       <div class="container">
         <div class="results-banner">
           <div>
-            <span class="eyebrow"><span class="dot"></span> ${escapeHtml(profile.persona.title)} &middot; ${res.matched_count} Qualified of ${res.total_catalog_count} Demo Models</span>
+            <span class="eyebrow"><span class="dot"></span> ${escapeHtml(profile.persona.title)} &middot; ${res.matched_count} qualified of ${res.total_catalog_count} models</span>
             <h1 class="section-title" style="margin-top:6px;">Top ${escapeHtml(profile.category_name)} Recommendations</h1>
             <div class="tag-list" style="margin-top:10px;">
               <span class="tag">${escapeHtml(profile.purpose_label)}</span>

@@ -84,7 +84,7 @@ def _format_value(
         return "AC powered — no internal battery"
 
     if _is_missing(val):
-        return "Not specified"
+        return "Price unavailable" if key == "price" else "Not specified"
 
     if cat == "monitors" and key == "usbc_pd_watts" and val == 0:
         return "Not supported"
@@ -610,8 +610,9 @@ def _build_buying_verdict(
 
     usage = answers.get("usage", "")
     priority = answers.get("priority", "")
-    price_diff = abs((prod_a.get("price") or 0) - (prod_b.get("price") or 0))
-    cheaper = prod_a if (prod_a.get("price") or 0) <= (prod_b.get("price") or 0) else prod_b
+    price_a, price_b = prod_a.get("price"), prod_b.get("price")
+    both_priced = price_a is not None and price_b is not None and price_a > 0 and price_b > 0
+    price_diff = abs(price_a - price_b) if both_priced else None
 
     a_non_price = [w for w in a_wins if w != "Sample Price"]
     b_non_price = [w for w in b_wins if w != "Sample Price"]
@@ -619,7 +620,8 @@ def _build_buying_verdict(
     if len(diff_rows) == 0:
         headline = f"{prod_a['model']} and {prod_b['model']} are closely matched across shared specs"
         summary = "Because key specifications match closely, choose based on price, preferred design, or brand ecosystem."
-    elif priority == "value" and price_diff >= 2500:
+    elif priority == "value" and price_diff is not None and price_diff >= 2500:
+        cheaper = prod_a if price_a <= price_b else prod_b
         headline = f"Value edge to {cheaper['model']} — each model serves a different priority"
         summary = f"Based on your value priority, {cheaper['model']} saves {format_inr(price_diff)}, while the alternative justifies its higher cost only where you specifically need its spec advantages."
     elif priority == "portability" and category_id in ("laptops", "tablets", "smartphones", "cameras", "mice"):
@@ -695,8 +697,8 @@ def compare_products(
         na_a = key != "price" and _is_not_applicable_field(prod_a, key, raw_a)
         na_b = key != "price" and _is_not_applicable_field(prod_b, key, raw_b)
 
-        # Skip any field missing on both products unless at least one explicitly explains non-applicability
-        if _is_missing(raw_a) and _is_missing(raw_b) and not na_a and not na_b:
+        # Keep the price row visible even when neither product has a price.
+        if key != "price" and _is_missing(raw_a) and _is_missing(raw_b) and not na_a and not na_b:
             continue
 
         disp_a = _format_value(raw_a, field, prod_a)
@@ -741,7 +743,7 @@ def compare_products(
                 elif disp_a != disp_b and field.get("score_key"):
                     # Distinct named hardware (e.g., two CPUs with similar heuristic score) still differs visibly
                     meaningful_diff = True
-        elif disp_a != disp_b:
+        elif disp_a != disp_b and (key != "price" or (num_a is not None and num_b is not None)):
             meaningful_diff = True
 
         if winner == "a":

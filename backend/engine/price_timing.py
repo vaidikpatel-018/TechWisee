@@ -235,7 +235,9 @@ def predict_best_time_to_buy(
         else repos.price_history.get_history(product["id"])  # type: ignore[union-attr]
     )
 
-    if len(history) >= MIN_HISTORY_POINTS:
+    current_price = product.get("price")
+    has_current_price = current_price is not None and current_price > 0
+    if len(history) >= MIN_HISTORY_POINTS and has_current_price:
         return _analyze_product_history(product, history, seasonal, today)
 
     if repos is None:
@@ -252,11 +254,16 @@ def predict_best_time_to_buy(
         "has_sufficient_history": False,
         "prediction_scope": "seasonal_only",
         "scope_label": "General Category Seasonal Pattern (Not product-specific)",
-        "status_message": "Not enough price history to predict yet.",
+        "status_message": (
+            "Not enough price history to predict yet." if has_current_price
+            else "A current reference price is unavailable."
+        ),
         "expected_discount_period": seasonal["window_label"],
         "suggested_action": "MONITOR",
         "explanation": (
-            f"Product-specific price history is unavailable.{quarantine_note} In general, {seasonal['rationale']} "
+            ("Product-specific price history is unavailable." if has_current_price else
+             "Product-specific timing requires a current reference price.")
+            + f"{quarantine_note} In general, {seasonal['rationale']} "
             f"Monitor pricing if your purchase is not urgent; discounts are never guaranteed."
         ),
         "confidence": "Low",

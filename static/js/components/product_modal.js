@@ -1,6 +1,6 @@
 import { icon } from '../icons.js';
 import { buildTechWiseeVerdict, getGroupedSpecifications } from '../specs.js';
-import { escapeHtml, formatINR, store } from '../state.js';
+import { escapeHtml, formatINR, formatProductPrice, store } from '../state.js';
 import { getCategoryDisplayName } from './product_card.js';
 
 function renderSpecsSection(product, categoryName) {
@@ -134,13 +134,11 @@ export function renderProductDetailModalHtml(product) {
           <span>${escapeHtml(product.brand)}</span>
           <span class="pd-sep" aria-hidden="true">/</span>
           <span>${escapeHtml(categoryName)}</span>
-          <span
-            class="pd-rating-inline"
-            title="Illustrative catalogue rating (${product.review_count} demo entries) — not verified customer reviews"
-          >
+          ${Number.isFinite(product.rating) ? `<span class="pd-rating-inline"
+            ${product.is_demo === false ? '' : 'title="Illustrative catalogue rating — not verified customer reviews"'}>
             <span class="pd-rating-score">${icon('star', 13)}<span>${product.rating}</span></span>
-            <span class="pd-rating-disclosure">Illustrative catalogue rating &middot; Demo data (${product.review_count} sample)</span>
-          </span>
+            <span class="pd-rating-disclosure">${product.is_demo === false ? 'Catalogue rating' : 'Illustrative catalogue rating &middot; Demo data'}${Number.isFinite(product.review_count) ? ` (${product.review_count} ${product.is_demo === false ? 'reviews' : 'sample'})` : ''}</span>
+          </span>` : ''}
         </div>
         <button type="button" class="icon-btn pd-close-btn" data-action="close-modal" aria-label="Close product details">
           ${icon('x', 18)}
@@ -170,10 +168,11 @@ export function renderProductDetailModalHtml(product) {
             <h2 id="modal-dialog-title" class="pd-title">${escapeHtml(product.full_name)}</h2>
 
             <div class="pd-price-block">
-              <div class="pd-price-main">${formatINR(product.price)}</div>
-              <div class="pd-price-meta">
-                ${product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'} &middot; ${escapeHtml(product.data_source)} (Updated ${escapeHtml(product.last_updated)} &middot; Unverified)
-              </div>
+              <div class="pd-price-main">${formatProductPrice(product)}</div>
+              ${Number.isFinite(product.price) ? `<div class="pd-price-meta">
+                ${product.is_demo === false ? `Reference price ${formatINR(product.price)}` : product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'}
+                &middot; ${escapeHtml(product.data_source)}${product.last_updated ? ` (Updated ${escapeHtml(product.last_updated)}${product.reference_price_verification === 'verified' ? '' : ' &middot; Unverified'})` : ''}
+              </div>` : ''}
             </div>
 
             <p class="pd-description">${escapeHtml(product.description)}</p>
@@ -215,7 +214,7 @@ export function renderProductDetailModalHtml(product) {
                 <span>${isFav ? 'Saved' : 'Save Product'}</span>
               </button>
 
-              <button
+              ${product.purchase_url && product.is_demo !== false ? `<button
                 type="button"
                 class="btn btn-ghost btn-sm pd-btn-retail"
                 data-action="demo-purchase-link"
@@ -224,7 +223,7 @@ export function renderProductDetailModalHtml(product) {
               >
                 <span>Retail Info (Demo)</span>
                 ${icon('external-link', 13)}
-              </button>
+              </button>` : ''}
             </div>
           </div>
         </div>
@@ -260,7 +259,7 @@ export function renderProductDetailModalHtml(product) {
         </div>
       </section>
 
-      ${renderVerdictSection(product)}
+      ${product.is_demo === false ? '' : renderVerdictSection(product)}
     </div>
   `;
 }

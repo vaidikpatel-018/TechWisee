@@ -1,5 +1,5 @@
 import { icon } from '../icons.js';
-import { escapeHtml, formatINR, store } from '../state.js';
+import { escapeHtml, formatProductPrice, store } from '../state.js';
 
 /**
  * Plain-English explanations shown on demand via "What does this mean?" for
@@ -205,7 +205,7 @@ export function renderCompare(categoryProducts = []) {
             <select id="comp-a-select" class="select-input" style="width:100%;" data-action="change-compare-product" data-slot="0">
               ${categoryProducts
                 .map(
-                  (p) => `<option value="${escapeHtml(p.id)}" ${idA === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatINR(p.price)})</option>`
+                  (p) => `<option value="${escapeHtml(p.id)}" ${idA === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatProductPrice(p)})</option>`
                 )
                 .join('')}
             </select>
@@ -215,7 +215,7 @@ export function renderCompare(categoryProducts = []) {
             <select id="comp-b-select" class="select-input" style="width:100%;" data-action="change-compare-product" data-slot="1">
               ${categoryProducts
                 .map(
-                  (p) => `<option value="${escapeHtml(p.id)}" ${idB === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatINR(p.price)})</option>`
+                  (p) => `<option value="${escapeHtml(p.id)}" ${idB === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatProductPrice(p)})</option>`
                 )
                 .join('')}
             </select>

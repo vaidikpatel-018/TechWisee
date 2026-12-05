@@ -88,8 +88,11 @@ def get_todays_discoveries(
 
     # 1. Popular picks: top score across distinct categories
     popular_ranked = sorted(
-        all_products,
-        key=lambda p: (-(p["rating"] * math.log1p(p["review_count"])), -p["rating"], p["price"]),
+        (p for p in all_products if p.get("rating") is not None and p.get("review_count") is not None),
+        key=lambda p: (
+            -(p["rating"] * math.log1p(p["review_count"])), -p["rating"],
+            p.get("price") is None, p.get("price"),
+        ),
     )
     popular_picks = []
     popular_cats: Set[str] = set()
@@ -105,12 +108,16 @@ def get_todays_discoveries(
     # 2. Good value picks: <= category median price, high rating, distinct categories
     by_cat_prices: Dict[str, List[int]] = {}
     for p in all_products:
-        by_cat_prices.setdefault(p["category"], []).append(p["price"])
+        price = p.get("price")
+        if price is not None and price > 0:
+            by_cat_prices.setdefault(p["category"], []).append(price)
     cat_medians = {c: median(vals) for c, vals in by_cat_prices.items()}
 
     value_candidates = [
         p for p in all_products
-        if p["id"] not in used_ids and p["price"] <= cat_medians[p["category"]] and p["rating"] >= 4.5
+        if p["id"] not in used_ids
+        and p.get("price") is not None and p.get("rating") is not None
+        and 0 < p["price"] <= cat_medians[p["category"]] and p["rating"] >= 4.5
     ]
     value_candidates.sort(
         key=lambda p: (-(p["rating"] / max(p["price"] / cat_medians[p["category"]], 0.25)), p["price"])
@@ -139,7 +146,10 @@ def get_todays_discoveries(
             break
 
     # 4. Worth exploring: products with Price Radar savings or price history in remaining items
-    explore_candidates = [p for p in all_products if p["id"] not in used_ids and p["rating"] >= 4.6]
+    explore_candidates = [
+        p for p in all_products
+        if p["id"] not in used_ids and p.get("rating") is not None and p["rating"] >= 4.6
+    ]
     # Only these cards can appear in the response. Load their price data in batches.
     price_ids = [p["id"] for picks in (popular_picks, value_picks, editorial_picks) for p, _ in picks]
     price_ids.extend(p["id"] for p in explore_candidates)

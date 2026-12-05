@@ -119,8 +119,16 @@ export function escapeHtml(str) {
 }
 
 export function formatINR(amount) {
-  const num = Math.round(Number(amount) || 0);
+  if (!Number.isFinite(amount)) return 'Price unavailable';
+  const num = Math.round(amount);
   return `₹${num.toLocaleString('en-IN')}`;
+}
+
+export function formatProductPrice(product) {
+  if (product.is_demo === false) {
+    return formatINR(product.price_resolution?.is_verified_offer ? product.effective_price : null);
+  }
+  return formatINR(product.effective_price ?? product.price);
 }
 
 export function sanitizeAnswersForCategory(categoryDetail) {

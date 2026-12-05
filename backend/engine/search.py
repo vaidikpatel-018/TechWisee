@@ -130,6 +130,10 @@ def _query_scorer(query: str) -> Callable[[Dict[str, Any]], Tuple[float, str, Op
                    q_tokens=_tokens(query), similarity=similarity)
 
 
+def _descending_number(value: Optional[float]) -> tuple:
+    return (1,) if value is None else (0, -value)
+
+
 def _score_product(
     product: Dict[str, Any], *, q_low: str, q_compact: str, q_tokens: List[str],
     similarity: Callable[[str, str], float],
@@ -142,25 +146,29 @@ def _score_product(
         return (1.0, "catalog", None)
 
     f = _product_searchable_fields(product)
+    rating = product.get("rating")
+
+    def rated(score: float) -> float:
+        return score + rating if rating is not None else score
 
     # Tier 1: Exact name / model / ID / exact phrase in name
     if q_low in (f["id_low"], f["full_name_low"], f["model_low"]):
-        return (1000.0 + product["rating"], "exact", None)
+        return (rated(1000.0), "exact", None)
     if q_compact and q_compact in (_compact(product["full_name"]), _compact(product["model"]), _compact(product["id"])):
-        return (960.0 + product["rating"], "exact", None)
+        return (rated(960.0), "exact", None)
     if len(q_low) >= 3 and q_low in f["full_name_low"]:
         pos_bonus = 40.0 if f["full_name_low"].startswith(q_low) else 20.0
-        return (860.0 + pos_bonus + product["rating"], "exact", None)
+        return (rated(860.0 + pos_bonus), "exact", None)
 
     # Exact brand or category alias match
     if q_low == f["brand_low"]:
-        return (780.0 + product["rating"], "exact_brand", None)
+        return (rated(780.0), "exact_brand", None)
     if CATEGORY_ALIASES.get(q_low) == product["category"]:
-        return (720.0 + product["rating"], "exact_category", None)
+        return (rated(720.0), "exact_category", None)
 
     # Spec or description exact substring (e.g. "RTX 4070", "USB-C")
     if len(q_low) >= 2 and (q_low in f["specs_low"] or (len(q_compact) >= 3 and q_compact in f["compact_specs"])):
-        return (680.0 + product["rating"], "spec_match", None)
+        return (rated(680.0), "spec_match", None)
 
     if not q_tokens:
         return (0.0, "none", None)
@@ -225,7 +233,7 @@ def _score_product(
     if len(q_tokens) == 1 and len(q_tokens[0]) <= 2 and exact_token_hits == 0 and partial_token_hits == 0:
         return (0.0, "none", None)
 
-    total_score = (sum(token_scores) * coverage) + (exact_token_hits * 30.0) + product["rating"]
+    total_score = rated((sum(token_scores) * coverage) + (exact_token_hits * 30.0))
     if exact_token_hits == len(q_tokens) and coverage == 1.0:
         tier = "exact" if any(t in f["name_tokens"] for t in q_tokens) else "partial"
         total_score += 200.0
@@ -263,7 +271,10 @@ def rank_products_by_query(products: List[Dict[str, Any]], query: str) -> List[D
         score, _, _ = score_product(p)
         if score > 0:
             scored.append((score, p))
-    scored.sort(key=lambda pair: (-pair[0], -pair[1]["rating"], pair[1]["price"]))
+    scored.sort(key=lambda pair: (
+        -pair[0], _descending_number(pair[1].get("rating")),
+        pair[1].get("price") is None, pair[1].get("price"),
+    ))
     return [p for _, p in scored]
 
 
@@ -294,7 +305,9 @@ def search_catalog(
     )
 
     if not q:
-        popular = sorted(pool, key=lambda p: (-p["rating"], -p["review_count"]))[:12]
+        popular = sorted(pool, key=lambda p: (
+            _descending_number(p.get("rating")), _descending_number(p.get("review_count")),
+        ))[:12]
         offer_map = (
             repos.offers.get_offers_by_product_ids([p["id"] for p in popular])
             if popular
@@ -337,7 +350,9 @@ def search_catalog(
         if score > 0:
             scored_items.append((score, tier, hint, p))
 
-    scored_items.sort(key=lambda item: (-item[0], -item[3]["rating"], -item[3]["review_count"]))
+    scored_items.sort(key=lambda item: (
+        -item[0], _descending_number(item[3].get("rating")), _descending_number(item[3].get("review_count")),
+    ))
 
     if scored_items and scored_items[0][1] == "exact":
         top_cat = scored_items[0][3]["category"]
@@ -363,18 +378,25 @@ def search_catalog(
     if top_scored:
         anchor = top_scored[0][3]
         primary_cat_id = anchor["category"]
-        anchor_price = anchor["price"]
+        anchor_price = anchor.get("price")
         anchor_brand = anchor["brand"]
 
         cat_peers = [
             p for p in pool if p["category"] == primary_cat_id and p["id"] not in matched_ids
         ]
 
-        def _peer_rank(peer: Dict[str, Any]) -> float:
-            price_diff_ratio = abs(peer["price"] - anchor_price) / max(anchor_price, 1)
-            return (peer["rating"] * 2.0) - (price_diff_ratio * 3.5)
+        def _peer_rank(peer: Dict[str, Any]) -> tuple:
+            rating = peer.get("rating")
+            price = peer.get("price")
+            if anchor_price is None:
+                return _descending_number(rating)
+            if price is None:
+                return (1, _descending_number(rating))
+            distance_cost = (abs(price - anchor_price) / max(anchor_price, 1)) * 3.5
+            score = rating * 2.0 - distance_cost if rating is not None else -distance_cost
+            return (0, (-score,))
 
-        ranked_peers = sorted(cat_peers, key=_peer_rank, reverse=True)
+        ranked_peers = sorted(cat_peers, key=_peer_rank)
         similar_raw = ranked_peers[:4]
 
         similar_ids = {p["id"] for p in similar_raw}
