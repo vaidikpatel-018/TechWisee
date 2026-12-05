@@ -111,9 +111,9 @@ class TechWiseeEngineTests(unittest.TestCase):
             "/static/js/pages/profile.js",
             "/static/js/pages/results.js",
             "/static/js/pages/compare.js",
-            "/static/js/pages/price_radar.js",
             "/static/js/pages/search.js",
             "/static/js/pages/setup.js",
+            "/static/js/components/product_modal.js",
             "/static/images/hero-showcase.jpg",
             "/static/images/cat-laptops.jpg",
             "/static/images/cat-smartphones.jpg",
@@ -137,6 +137,8 @@ class TechWiseeEngineTests(unittest.TestCase):
         r_home = self.client.get("/")
         html = r_home.get_data(as_text=True)
         self.assertIn("TechWisee", html)
+        self.assertNotIn("Price Radar", html)
+        self.assertEqual(self.client.get("/static/js/pages/price_radar.js").status_code, 404)
 
         r_health = self.client.get("/api/health")
         self.assertEqual(r_health.status_code, 200)

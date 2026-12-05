@@ -33,7 +33,7 @@ export function renderCategories() {
         <span class="eyebrow"><span class="dot"></span> Hardware Directory &middot; ${store.categories.length} Categories</span>
         <h1 class="section-title" style="font-size:clamp(2rem,3.4vw,2.8rem);">Explore Electronics Categories</h1>
         <p class="section-desc" style="margin-top:10px; max-width:620px;">
-          Browse every product category openly—inspect specifications, compare models side by side, and check illustrative Price Radar listings.
+          Browse all product categories, inspect specifications, and compare models side by side.
         </p>
 
         <div style="margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
@@ -81,7 +81,7 @@ export function renderCategories() {
                   <div style="font-size:13px; font-weight:600; color:var(--accent);">${escapeHtml(cat.tagline)}</div>
                   <span class="cat-tile-tagline">${escapeHtml(cat.description)}</span>
                   <div class="cat-tile-meta">
-                    <span>Specs &amp; Price Radar</span>
+                    <span>Browse products</span>
                     <span class="cat-editorial-go">Browse Models ${icon('arrow-right', 13)}</span>
                   </div>
                 </div>

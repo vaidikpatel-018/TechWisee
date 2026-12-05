@@ -1,129 +1,7 @@
 import { icon } from '../icons.js';
-import { renderPriceRadarTable } from '../pages/price_radar.js';
 import { buildTechWiseeVerdict, getGroupedSpecifications } from '../specs.js';
 import { escapeHtml, formatINR, store } from '../state.js';
 import { getCategoryDisplayName } from './product_card.js';
-
-function getTimingMeta(action) {
-  if (action === 'BUY NOW') {
-    return {
-      cls: 'action-buy',
-      iconName: 'check',
-      title: 'BUY NOW',
-      subtitle: 'Near recorded reference low',
-    };
-  }
-  if (action === 'WAIT') {
-    return {
-      cls: 'action-wait',
-      iconName: 'clock',
-      title: 'WAIT',
-      subtitle: 'Seasonal dip window approaching',
-    };
-  }
-  return {
-    cls: 'action-monitor',
-    iconName: 'radar',
-    title: 'MONITOR',
-    subtitle: 'Watch for promotional drops',
-  };
-}
-
-function renderConfidenceMeter(confidence) {
-  const level = confidence === 'High' ? 3 : confidence === 'Medium' ? 2 : 1;
-  const dots = [1, 2, 3]
-    .map((n) => `<span class="conf-dot ${n <= level ? 'filled' : ''}"></span>`)
-    .join('');
-  return `
-    <span class="confidence-pill" title="Advisory confidence level: ${escapeHtml(confidence)}">
-      <span class="conf-dots" aria-hidden="true">${dots}</span>
-      <span>Confidence: ${escapeHtml(confidence)}</span>
-    </span>
-  `;
-}
-
-function renderBestTimeSection(product, timing) {
-  const safeTiming = timing || {
-    has_sufficient_history: false,
-    status_message: 'Not enough price history to predict yet.',
-    suggested_action: 'MONITOR',
-    confidence: 'Low',
-    expected_discount_period: 'Seasonal category patterns',
-    explanation: 'Product price history details are currently unavailable.',
-    scope_label: 'General Category Seasonal Pattern (Not product-specific)',
-  };
-
-  const meta = getTimingMeta(safeTiming.suggested_action);
-  const hist = safeTiming.history_summary;
-
-  let rangeMeterHtml = '';
-  if (safeTiming.has_sufficient_history && hist) {
-    const low = Number(hist.recorded_low);
-    const avg = Number(hist.recorded_avg);
-    const high = Number(hist.recorded_high);
-    const span = Math.max(high - low, 1);
-    const curPct = Math.max(0, Math.min(100, Math.round(((Number(product.price) - low) / span) * 100)));
-    const avgPct = Math.max(0, Math.min(100, Math.round(((avg - low) / span) * 100)));
-
-    rangeMeterHtml = `
-      <div class="pd-history-visual">
-        <div class="pd-history-bar-wrap" aria-label="Current reference price compared to recorded historical range">
-          <div class="pd-history-track">
-            <span class="pd-history-avg-tick" style="left:${avgPct}%;" title="Recorded average: ${formatINR(avg)}"></span>
-            <span class="pd-history-cur-dot ${meta.cls}" style="left:${curPct}%;" title="Current reference price: ${formatINR(product.price)}"></span>
-          </div>
-          <div class="pd-history-legend">
-            <span>Recorded Low: <strong>${formatINR(low)}</strong></span>
-            <span>Avg (${hist.data_points} mo): <strong>${formatINR(avg)}</strong></span>
-            <span>Recorded High: <strong>${formatINR(high)}</strong></span>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  return `
-    <section class="pd-section pd-timing-section" aria-labelledby="pd-timing-heading">
-      <div class="pd-section-head">
-        <div>
-          <span class="eyebrow"><span class="dot"></span> Best Time to Buy</span>
-          <h3 id="pd-timing-heading" class="pd-section-title">
-            ${
-              safeTiming.has_sufficient_history
-                ? `Typical dip window: ${escapeHtml(safeTiming.expected_discount_period)}`
-                : escapeHtml(safeTiming.status_message)
-            }
-          </h3>
-        </div>
-        <div class="timing-badges">
-          <span class="action-badge ${meta.cls}">
-            ${icon(meta.iconName, 14)}
-            <span>${escapeHtml(meta.title)}</span>
-          </span>
-          ${renderConfidenceMeter(safeTiming.confidence)}
-        </div>
-      </div>
-
-      <div class="pd-timing-card">
-        <div class="pd-timing-scope-row">
-          <span class="pd-scope-chip">
-            ${icon(safeTiming.has_sufficient_history ? 'clock' : 'info', 13)}
-            <span>${escapeHtml(safeTiming.scope_label || (safeTiming.has_sufficient_history ? 'Product Price History Analysis (Demo)' : 'General Category Seasonal Pattern'))}</span>
-          </span>
-          ${
-            !safeTiming.has_sufficient_history
-              ? `<span class="pd-seasonal-window">Category seasonal window: <strong>${escapeHtml(safeTiming.expected_discount_period)}</strong></span>`
-              : ''
-          }
-        </div>
-
-        ${rangeMeterHtml}
-
-        <p class="pd-timing-explanation">${escapeHtml(safeTiming.explanation)}</p>
-      </div>
-    </section>
-  `;
-}
 
 function renderSpecsSection(product, categoryName) {
   const { groups, ratings } = getGroupedSpecifications(product);
@@ -243,13 +121,11 @@ function renderVerdictSection(product) {
   `;
 }
 
-export function renderProductDetailModalHtml(product, timing, radar) {
+export function renderProductDetailModalHtml(product) {
   const categoryName = getCategoryDisplayName(product.category);
   const isFav = store.favorites.includes(product.id);
-  const isAlertOn = store.priceAlerts.includes(product.id);
   const isCompared = store.compareIds.includes(product.id);
   const isSvg = String(product.image || '').endsWith('.svg');
-  const lowestOffer = radar?.has_radar_data ? radar.lowest_offer : null;
 
   return `
     <div class="modal-card pd-modal" tabindex="-1">
@@ -298,22 +174,6 @@ export function renderProductDetailModalHtml(product, timing, radar) {
               <div class="pd-price-meta">
                 ${product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'} &middot; ${escapeHtml(product.data_source)} (Updated ${escapeHtml(product.last_updated)} &middot; Unverified)
               </div>
-              ${
-                lowestOffer
-                  ? `
-                <button
-                  type="button"
-                  class="pd-radar-jump"
-                  data-action="scroll-modal-section"
-                  data-target="pd-price-radar"
-                >
-                  ${icon('trending-down', 14)}
-                  <span>Lowest: <strong>${formatINR(lowestOffer.price)}</strong> at ${escapeHtml(lowestOffer.retailer)}</span>
-                  ${radar.potential_savings > 0 ? `<span class="pd-radar-save">Save ${formatINR(radar.potential_savings)}</span>` : ''}
-                </button>
-              `
-                  : ''
-              }
             </div>
 
             <p class="pd-description">${escapeHtml(product.description)}</p>
@@ -353,17 +213,6 @@ export function renderProductDetailModalHtml(product, timing, radar) {
               >
                 ${icon('heart', 15)}
                 <span>${isFav ? 'Saved' : 'Save Product'}</span>
-              </button>
-
-              <button
-                type="button"
-                class="btn btn-secondary btn-sm ${isAlertOn ? 'is-active' : ''}"
-                data-action="toggle-price-alert"
-                data-id="${escapeHtml(product.id)}"
-                aria-pressed="${isAlertOn}"
-              >
-                ${icon('bell', 15)}
-                <span>${isAlertOn ? 'Alert Active' : 'Price Alert'}</span>
               </button>
 
               <button
@@ -412,12 +261,6 @@ export function renderProductDetailModalHtml(product, timing, radar) {
       </section>
 
       ${renderVerdictSection(product)}
-
-      <section id="pd-price-radar" class="pd-section" aria-label="Price Radar">
-        ${renderPriceRadarTable(radar, product.full_name)}
-      </section>
-
-      ${renderBestTimeSection(product, timing)}
     </div>
   `;
 }

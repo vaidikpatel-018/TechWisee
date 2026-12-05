@@ -17,7 +17,6 @@ import { getVisibleQuestions, renderQuestionnaire } from './pages/questionnaire.
 import { renderProfile } from './pages/profile.js';
 import { renderResults, renderResultsCards } from './pages/results.js';
 import { renderCompare } from './pages/compare.js';
-import { renderPriceRadarPage, renderPriceRadarTable } from './pages/price_radar.js';
 import { renderSearchPage } from './pages/search.js';
 import { renderSetupPreview, setSetupBudget, updateSetupSplitDOM } from './pages/setup.js';
 
@@ -31,6 +30,7 @@ const footerEl = document.getElementById('site-footer');
 
 let compareCategoryProducts = [];
 let cachedProductsById = {};
+const productDetailsById = new Map();
 let allCatalogProducts = [];
 let searchState = {
   open: false,
@@ -268,9 +268,6 @@ function renderHeader() {
         <button type="button" class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">
           Compare ${count > 0 ? `<span class="nav-count">${count}</span>` : ''}
         </button>
-        <button type="button" class="nav-item ${store.route === 'price-radar' ? 'active' : ''}" data-action="go-price-radar">
-          Price Radar
-        </button>
       </nav>
 
       <div class="nav-actions">
@@ -281,7 +278,7 @@ function renderHeader() {
           type="button"
           class="btn ${store.userAccount?.signedIn ? 'btn-secondary' : 'btn-ghost'} btn-sm nav-account-btn"
           data-action="open-account-modal"
-          title="Optional local profile, favorites & price alerts"
+          title="Optional local profile and favorites"
         >
           ${icon('user', 15)}
           <span>${escapeHtml(accountLabel)}</span>
@@ -300,7 +297,6 @@ function renderHeader() {
         <button type="button" class="nav-item ${isMatchActive ? 'active' : ''}" data-action="go-match">Find My Match</button>
         ${store.results ? `<button type="button" class="nav-item ${store.route === 'results' ? 'active' : ''}" data-action="go-results">My Results</button>` : ''}
         <button type="button" class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">Compare (${count})</button>
-        <button type="button" class="nav-item ${store.route === 'price-radar' ? 'active' : ''}" data-action="go-price-radar">Price Radar</button>
         <button type="button" class="btn btn-secondary btn-sm" style="margin-top:6px;" data-action="open-account-modal">
           ${icon('user', 15)} ${escapeHtml(store.userAccount?.signedIn ? `Signed in: ${accountLabel}` : 'Optional Sign In / Saved')}
         </button>
@@ -320,7 +316,7 @@ function renderFooter() {
           <span>TechWisee</span>
         </div>
         <p style="font-size:14px; color:var(--ink-secondary); max-width:360px; margin:0 0 10px; line-height:1.55;">
-          An electronics discovery and decision-support platform helping buyers explore hardware, compare prices, and match products to real-world needs.
+          Explore electronics, compare specifications, and find products that fit your needs.
         </p>
         <p style="font-size:12px; color:var(--ink-muted); margin:0;">
           Not an e-commerce store &middot; Illustrative India reference pricing (&rupee; INR).
@@ -341,7 +337,6 @@ function renderFooter() {
         <div class="eyebrow" style="margin-bottom:12px;">Platform Tools</div>
         <div class="footer-links">
           <a href="#categories" data-action="go-categories">Explore All 12 Categories</a>
-          <a href="#price-radar" data-action="go-price-radar">Price Radar (Demo)</a>
           <a href="#compare" data-action="go-compare">Side-by-Side Comparison</a>
           <a href="#search" data-action="go-search-page">Product Discovery Search</a>
           <a href="#setup" data-action="go-setup">Build My Setup (Roadmap)</a>
@@ -396,8 +391,6 @@ function renderMain(updateHash = true) {
     mainEl.innerHTML = renderFindMyMatch();
   } else if (store.route === 'search') {
     mainEl.innerHTML = renderSearchPage();
-  } else if (store.route === 'price-radar') {
-    mainEl.innerHTML = renderPriceRadarPage();
   } else if (store.route === 'consult') {
     mainEl.innerHTML = renderQuestionnaire();
   } else if (store.route === 'profile') {
@@ -454,22 +447,6 @@ async function loadDiscoveriesData() {
   }
 }
 
-async function loadPriceRadarData() {
-  try {
-    const radarRes = await api.getPriceRadar();
-    store.priceRadarData = radarRes;
-    (radarRes.items || []).forEach(({ product }) => {
-      cachedProductsById[product.id] = product;
-    });
-    delete store.featureErrors.priceRadar;
-    return true;
-  } catch (err) {
-    console.error('[TechWisee] Failed to load Price Radar:', err);
-    store.featureErrors.priceRadar = err.message || 'Unable to load Price Radar listings.';
-    return false;
-  }
-}
-
 async function openSearchPage(query = '', category = 'all', scrollTop = true) {
   store.mobileMenuOpen = false;
   store.searchPageQuery = query;
@@ -498,17 +475,6 @@ async function openSearchPage(query = '', category = 'all', scrollTop = true) {
   if (scrollTop) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-}
-
-async function openPriceRadarPage(forceReload = false) {
-  store.mobileMenuOpen = false;
-  clearErrorBanner();
-  if (!store.priceRadarData || forceReload) {
-    await loadPriceRadarData();
-  }
-  store.route = 'price-radar';
-  renderMain();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function startCategoryConsult(categoryId) {
@@ -663,17 +629,14 @@ async function openComparePage() {
 }
 
 async function openProductModal(productId, openerEl = null) {
-  let p = cachedProductsById[productId];
-  let timing = p?.best_time_to_buy || null;
-  let radar = p?.price_radar || null;
+  let p = productDetailsById.get(productId);
 
-  if (!p || !timing || !radar) {
+  if (!p) {
     try {
-      const res = await api.getProduct(productId);
-      p = res.product;
-      timing = res.best_time_to_buy;
-      radar = res.price_radar;
-      cachedProductsById[productId] = { ...p, best_time_to_buy: timing, price_radar: radar };
+      const response = await api.getProduct(productId);
+      p = response.product;
+      productDetailsById.set(productId, p);
+      cachedProductsById[productId] = p;
     } catch (err) {
       console.error(`[TechWisee] Failed to load product "${productId}":`, err);
       showModal(
@@ -697,7 +660,7 @@ async function openProductModal(productId, openerEl = null) {
     }
   }
 
-  showModal(renderProductDetailModalHtml(p, timing, radar), {
+  showModal(renderProductDetailModalHtml(p), {
     preserveProductId: p.id,
     dialogLabel: p.full_name,
     openerEl,
@@ -707,7 +670,6 @@ async function openProductModal(productId, openerEl = null) {
 function openAccountModal(openerEl = null) {
   const signedIn = Boolean(store.userAccount?.signedIn);
   const favItems = store.favorites.map((id) => cachedProductsById[id]).filter(Boolean);
-  const alertItems = store.priceAlerts.map((id) => cachedProductsById[id]).filter(Boolean);
 
   showModal(
     `
@@ -723,7 +685,7 @@ function openAccountModal(openerEl = null) {
       </div>
 
       <p style="font-size:14px; color:var(--ink-secondary); margin:0 0 16px; line-height:1.55;">
-        Sign-in is completely optional—you can search, browse, compare, run Find My Match, and use Price Radar as a guest. Saving a lightweight profile stores your favorites, preferences, and price alert watchlist locally in this browser.
+        You can search, browse, compare, and use Find My Match as a guest. A local profile saves your favorites and preferences in this browser.
       </p>
 
       ${
@@ -759,37 +721,20 @@ function openAccountModal(openerEl = null) {
       `
       }
 
-      <div class="account-lists-grid">
-        <div class="profile-card" style="padding:14px;">
-          <div class="eyebrow" style="margin-bottom:8px;">${icon('heart', 13)} Favorites (${store.favorites.length})</div>
-          ${
-            favItems.length
-              ? `<div style="display:flex; flex-direction:column; gap:6px;">
-                  ${favItems
-                    .slice(0, 4)
-                    .map(
-                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:6px 8px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
-                    )
-                    .join('')}
-                </div>`
-              : `<div style="font-size:13px; color:var(--ink-muted);">Use Save Product inside any product modal.</div>`
-          }
-        </div>
-        <div class="profile-card" style="padding:14px;">
-          <div class="eyebrow" style="margin-bottom:8px;">${icon('bell', 13)} Price Alerts (${store.priceAlerts.length})</div>
-          ${
-            alertItems.length
-              ? `<div style="display:flex; flex-direction:column; gap:6px;">
-                  ${alertItems
-                    .slice(0, 4)
-                    .map(
-                      (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:6px 8px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
-                    )
-                    .join('')}
-                </div>`
-              : `<div style="font-size:13px; color:var(--ink-muted);">Toggle Price Alert on any item.</div>`
-          }
-        </div>
+      <div class="profile-card" style="padding:14px;">
+        <div class="eyebrow" style="margin-bottom:8px;">${icon('heart', 13)} Favorites (${store.favorites.length})</div>
+        ${
+          favItems.length
+            ? `<div style="display:flex; flex-direction:column; gap:6px;">
+                ${favItems
+                  .slice(0, 4)
+                  .map(
+                    (p) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start; padding:6px 8px;" data-action="open-product" data-id="${escapeHtml(p.id)}">${escapeHtml(p.model)}</button>`
+                  )
+                  .join('')}
+              </div>`
+            : `<div style="font-size:13px; color:var(--ink-muted);">Use Save Product inside any product modal.</div>`
+        }
       </div>
     </div>
   `,
@@ -1026,8 +971,6 @@ async function applyHashRoute() {
     renderMain(false);
   } else if (raw === 'find-my-match' || raw === 'match') {
     await openFindMyMatch(false);
-  } else if (raw === 'price-radar') {
-    await openPriceRadarPage();
   } else if (raw === 'search' || raw.startsWith('search/')) {
     const q = raw.startsWith('search/') ? decodeURIComponent(raw.slice(7)) : '';
     await openSearchPage(q, store.searchPageCategory || 'all', false);
@@ -1160,9 +1103,6 @@ document.addEventListener('click', async (e) => {
       const wrap = document.getElementById('discoveries-grid-wrap');
       if (wrap) wrap.innerHTML = renderDiscoveryCards();
       else renderMain(false);
-    } else if (action === 'retry-price-radar') {
-      await loadPriceRadarData();
-      renderMain(false);
     } else if (action === 'retry-search-page') {
       await openSearchPage(store.searchPageQuery || '', store.searchPageCategory || 'all', false);
     } else if (action === 'retry-global-search') {
@@ -1237,23 +1177,10 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'go-match') {
       closeModal(false);
       await openFindMyMatch();
-    } else if (action === 'go-price-radar') {
-      closeModal(false);
-      await openPriceRadarPage();
-    } else if (action === 'radar-cat-filter') {
-      store.radarCategory = target.dataset.category || 'all';
-      renderMain(false);
-    } else if (action === 'radar-reset-filters') {
-      store.radarCategory = 'all';
-      store.radarQuery = '';
-      renderMain(false);
     } else if (action === 'scroll-discoveries') {
       document.getElementById('todays-discoveries')?.scrollIntoView({ behavior: 'smooth' });
     } else if (action === 'scroll-popular') {
       document.getElementById('explore-categories')?.scrollIntoView({ behavior: 'smooth' });
-    } else if (action === 'scroll-modal-section') {
-      const sectionEl = document.getElementById(target.dataset.target || '');
-      sectionEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else if (action === 'go-results') {
       closeModal(false);
       clearErrorBanner();
@@ -1297,20 +1224,6 @@ document.addEventListener('click', async (e) => {
         store.favorites = [...store.favorites, id];
       }
       persistState();
-      if (!modalEl.classList.contains('hidden')) {
-        await openProductModal(id);
-      }
-    } else if (action === 'toggle-price-alert') {
-      const id = target.dataset.id;
-      if (store.priceAlerts.includes(id)) {
-        store.priceAlerts = store.priceAlerts.filter((x) => x !== id);
-      } else {
-        store.priceAlerts = [...store.priceAlerts, id];
-      }
-      persistState();
-      if (store.route === 'price-radar') {
-        renderMain(false);
-      }
       if (!modalEl.classList.contains('hidden')) {
         await openProductModal(id);
       }
@@ -1574,15 +1487,6 @@ document.addEventListener('input', (e) => {
         });
       }
     }, 220);
-  } else if (action === 'radar-search-input') {
-    const pos = target.selectionStart;
-    store.radarQuery = target.value;
-    renderMain(false);
-    const inp = document.querySelector('[data-action="radar-search-input"]');
-    if (inp) {
-      inp.focus();
-      if (typeof pos === 'number') inp.setSelectionRange(pos, pos);
-    }
   } else if (action === 'search-results') {
     store.searchQuery = target.value;
     const wrap = document.getElementById('results-cards-container');
@@ -1736,7 +1640,6 @@ async function init() {
     loadCategoriesData(),
     loadProductsData(),
     loadDiscoveriesData(),
-    loadPriceRadarData(),
   ]);
 
   if (window.location.hash && window.location.hash !== '#home') {

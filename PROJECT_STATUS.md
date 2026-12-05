@@ -11,6 +11,8 @@
 | Phase 2.2 Step 4C | Transactional demo migration, seed integrity, and final live PostgreSQL verification complete. |
 | Step 5A | Comprehensive backend parity and deterministic ordering complete and verified on PostgreSQL 17.12. |
 | Step 5B | Performance optimization and scalability verification complete at 126, 3,000, and 10,000 variants. The final suite passed 148 of 148 tests. |
+| Step 6A | Retired the pricing dashboards and related UI controls. Verified with 122 offline tests and desktop and mobile browser smoke checks. |
+| Step 6B | Completed a bounded source feasibility review. Manufacturer evidence is the proposed basis for Indian retail identity. |
 
 ## Step 4C checkpoint
 
@@ -114,4 +116,14 @@ The guarded repository and schema are ready to support a controlled Step 6 inges
 - Measure sustained concurrency, pool wait and recovery, and concurrent read and ingestion workloads.
 - Validate real-source reliability, trust and lineage, deduplication, and retries in the pilot.
 
-The next milestone is Step 6, a controlled real-world data ingestion pilot. Memory remains the default backend.
+## Step 6A website simplification
+
+The main site now focuses on intelligent search, Find My Match, product details, comparison, Explore Categories, and Today's Tech Discoveries. Price Radar, Best Time to Buy, historical price visualizations, and price-alert controls were retired from the active UI. The historic bookmark opens the homepage. Labeled demo reference prices and saved favorites remain available.
+
+The existing pricing APIs, engines, tables, and demo catalogue were preserved. All 122 offline regressions passed. A headless Edge check exercised desktop and mobile navigation, search, product details, comparison, Discoveries, and the Find My Match questionnaire. The browser made zero dedicated pricing requests, and direct memory-backed requests to all three pricing APIs returned HTTP 200. Neither database was accessed.
+
+## Step 6B source feasibility
+
+- TechAPI's software is MIT and its dataset and generated JSON API are CC BY-SA 4.0. The 15-laptop and 15-smartphone sample contained no GTINs or independently established exact Indian retail SKUs. Four smartphone records named India in market metadata. The review found overlapping Galaxy A57 family records and an ASUS processor conflict. The provider's verification flag and upstream citations are evidence to review. PhoneDB redistribution permission remains unresolved, and media rights are file-specific. [TechAPI dataset license](https://github.com/GetTechAPI/TechAPI/blob/main/data/LICENSE.md) · [TechAPI documentation](https://gettechapi.github.io/TechAPI/)
+- CoreInfo documents public JSON and attributed citation. The scope of permission for persistent normalization and catalogue publication remains open. The review covered documentation and retrieved zero product records. [CoreInfo](https://www.coreinfos.in/) · [Terms](https://www.coreinfos.in/terms)
+- Icecat remains paused after misses on the tested Indian SKUs and unresolved display and redistribution questions. Step 6C will focus on a read-only foundation using bounded local fixtures, OEM evidence tied to the actual configuration, and distinct specification and pricing sources. Memory remains the default backend.

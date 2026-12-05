@@ -13,9 +13,6 @@ const defaultState = {
   featuredProducts: [],
   discoveries: null,
   discoveryTab: 'all',
-  priceRadarData: null,
-  radarCategory: 'all',
-  radarQuery: '',
   heroSearchQuery: '',
   searchPageQuery: '',
   searchPageCategory: 'all',
@@ -38,7 +35,6 @@ const defaultState = {
   mobileMenuOpen: false,
   userAccount: { signedIn: false, name: '', email: '' },
   favorites: [],
-  priceAlerts: [],
   featureErrors: {},
 };
 
@@ -75,7 +71,6 @@ export const store = {
         }
       : { signedIn: false, name: '', email: '' },
   favorites: Array.isArray(saved.favorites) ? saved.favorites.filter((x) => typeof x === 'string') : [],
-  priceAlerts: Array.isArray(saved.priceAlerts) ? saved.priceAlerts.filter((x) => typeof x === 'string') : [],
   featureErrors: {},
 };
 
@@ -92,7 +87,8 @@ export function persistState() {
         compareCategory: store.compareCategory,
         userAccount: store.userAccount,
         favorites: store.favorites,
-        priceAlerts: store.priceAlerts,
+        // Preserve the existing local watchlist while its controls are hidden.
+        priceAlerts: saved.priceAlerts,
       })
     );
   } catch {

@@ -2,7 +2,7 @@
 
 TechWisee is an interactive electronics advisory web application built with **Python (Flask, NumPy)** and a modular **HTML / CSS / ES6 JavaScript** frontend.
 
-It helps buyers translate real-world usage, capability constraints, and budget targets into ranked product shortlists, side-by-side comparisons, exact-variant Price Radar views, and historical buying-window guidance.
+It helps buyers translate real-world usage, capability constraints, and budget targets into ranked product shortlists and side-by-side comparisons.
 
 ## Key Features
 
@@ -14,8 +14,9 @@ It helps buyers translate real-world usage, capability constraints, and budget t
   - Scores candidates with domain-anchored diminishing-returns curves, weighted evidence coverage, and conservative missing-evidence penalties (no visible match `%` pills in UI).
   - Surfaces structured diagnostics and keeps constraint relaxation strictly gated behind explicit user consent (`Preview Near-Matches` vs. `Approve: Relax & Re-run`).
 - **Side-by-Side Comparison (`backend/engine/comparator.py`)**: Category-specific spec comparison handling capability non-applicability cleanly alongside practical buyer impact notes.
-- **Price Radar & Best Time to Buy (`price_radar.py`, `price_timing.py`)**: Exact-variant cross-retailer comparison and historical price trend analysis with variant-conflict quarantine isolation.
 - **Discovery Search & Today's Tech Discoveries (`search.py`, `discoveries.py`)**: Typo/model-tolerant catalog search and multi-lens discovery buckets.
+
+The Price Radar and Best Time to Buy engines and HTTP APIs remain available for backend use and regression coverage.
 
 ## Architecture & Repository Abstraction Layer (Phase 2.2, Step 3)
 

@@ -17,8 +17,6 @@ function renderSearchProductCard(p, showTier = true) {
   return renderProductCard(p, {
     badge: tierLabel,
     summaryText: p.description,
-    hasPriceRadar: p.has_price_radar,
-    radarLowestPrice: p.radar_lowest_price,
   });
 }
 

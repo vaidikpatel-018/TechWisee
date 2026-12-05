@@ -34,17 +34,7 @@ export const api = {
     return requestJson(`/api/search${suffix}`);
   },
   getDiscoveries: () => requestJson('/api/discoveries'),
-  getPriceRadar: (params = {}) => {
-    const qs = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '') qs.set(k, v);
-    });
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return requestJson(`/api/price-radar${suffix}`);
-  },
   getProduct: (id) => requestJson(`/api/products/${encodeURIComponent(id)}`),
-  getBestTimeToBuy: (id) => requestJson(`/api/products/${encodeURIComponent(id)}/best-time-to-buy`),
-  getProductPriceRadar: (id) => requestJson(`/api/products/${encodeURIComponent(id)}/price-radar`),
   buildProfile: (payload) =>
     requestJson('/api/profile', { method: 'POST', body: JSON.stringify(payload) }),
   recommend: (payload) =>

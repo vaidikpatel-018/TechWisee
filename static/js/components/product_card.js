@@ -27,12 +27,7 @@ export function getCategoryDisplayName(catId) {
  * Shared editorial product card used in Today's Tech Discoveries and Search Results.
  */
 export function renderProductCard(product, options = {}) {
-  const {
-    badge = '',
-    summaryText = '',
-    hasPriceRadar = product.has_price_radar,
-    radarLowestPrice = product.radar_lowest_price,
-  } = options;
+  const { badge = '', summaryText = '' } = options;
   const isCompared = store.compareIds.includes(product.id);
   const specHighlights = getCardSpecHighlights(product, 3);
   const categoryName = getCategoryDisplayName(product.category);
@@ -83,13 +78,7 @@ export function renderProductCard(product, options = {}) {
         <div class="product-card-footer">
           <div class="product-card-pricing">
             <div class="product-card-price">${formatINR(product.price)}</div>
-            ${
-              hasPriceRadar && radarLowestPrice
-                ? `<div class="product-card-radar">
-                    ${icon('trending-down', 13)} Radar from ${formatINR(radarLowestPrice)}
-                  </div>`
-                : `<div class="product-card-price-note">${product.reference_price_type === 'importer_estimate' ? 'Demo import estimate' : 'Demo reference price'}</div>`
-            }
+            <div class="product-card-price-note">${product.reference_price_type === 'importer_estimate' ? 'Demo import estimate' : 'Demo reference price'}</div>
           </div>
 
           <div class="product-card-actions">

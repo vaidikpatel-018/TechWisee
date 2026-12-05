@@ -1,6 +1,6 @@
-import { getCategoryDisplayName, renderProductCard } from '../components/product_card.js';
+import { renderProductCard } from '../components/product_card.js';
 import { icon } from '../icons.js';
-import { escapeHtml, formatINR, store } from '../state.js';
+import { escapeHtml, store } from '../state.js';
 
 const LEFT_STREAM_ITEMS = [
   { img: '/static/images/cat-laptops.jpg', label: 'Laptops', category: 'laptops', size: 'tall' },
@@ -74,7 +74,8 @@ export function renderDiscoveryCards() {
   }
   const items = getDiscoveriesList();
   if (!items.length) {
-    return `<div class="profile-card" style="text-align:center;">Loading catalog discoveries...</div>`;
+    const message = store.discoveries ? 'No discoveries in this view yet.' : 'Loading catalog discoveries...';
+    return `<div class="profile-card" style="text-align:center;">${message}</div>`;
   }
 
   return `
@@ -87,71 +88,12 @@ export function renderDiscoveryCards() {
           );
           return renderProductCard(entry.product, {
             badge: entry.badge,
-            summaryText: cleanReason,
-            hasPriceRadar: entry.has_price_radar,
-            radarLowestPrice: entry.radar_lowest_price,
+            summaryText: entry.bucket === 'worth_exploring' ? '' : cleanReason,
           });
         })
         .join('')}
     </div>
   `;
-}
-
-function renderRadarPreviewCards() {
-  if (store.featureErrors?.priceRadar) {
-    return `
-      <div class="profile-card" style="grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;">
-        <div>
-          <strong>Price Radar preview unavailable</strong>
-          <div style="font-size:13.5px; color:var(--ink-secondary); margin-top:4px;">${escapeHtml(store.featureErrors.priceRadar)}</div>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="retry-price-radar">Retry Price Radar</button>
-      </div>
-    `;
-  }
-  const items = (store.priceRadarData?.items || []).slice(0, 3);
-  if (!items.length) return '';
-
-  return items
-    .map(({ product, radar }) => {
-      const lowest = radar.lowest_offer;
-      const categoryName = getCategoryDisplayName(product.category);
-      return `
-        <div class="radar-mini-card" data-action="open-product" data-id="${escapeHtml(product.id)}" role="button" tabindex="0">
-          <div class="radar-mini-head">
-            <div>
-              <div class="product-card-kicker">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)} &middot; ${radar.retailer_count} retailers</div>
-              <div class="radar-mini-title">${escapeHtml(product.full_name)}</div>
-              <div class="radar-mini-variant">${escapeHtml(radar.variant_label || '')}</div>
-            </div>
-            ${
-              radar.potential_savings > 0
-                ? `<span class="savings-pill">Save ${formatINR(radar.potential_savings)}</span>`
-                : ''
-            }
-          </div>
-          <div class="radar-mini-offers">
-            ${radar.offers
-              .slice(0, 3)
-              .map(
-                (o) => `
-                <div class="radar-mini-row ${o.is_lowest ? 'best' : ''}">
-                  <span>${escapeHtml(o.retailer)}</span>
-                  <span class="radar-mini-price">${formatINR(o.price)}</span>
-                </div>
-              `
-              )
-              .join('')}
-          </div>
-          ${
-            lowest
-              ? `<div class="radar-mini-lowest">Lowest demo offer: ${escapeHtml(lowest.retailer)} (${escapeHtml(lowest.availability)})</div>`
-              : ''
-          }
-        </div>
-      `;
-    })
-    .join('');
 }
 
 export function renderLanding() {
@@ -180,12 +122,12 @@ export function renderLanding() {
       <div class="container hero-center-wrap">
         <div class="hero-center-box">
           <div class="hero-masthead">
-            <span class="eyebrow"><span class="dot"></span> TechWisee &middot; Electronics Discovery &amp; Price Intelligence</span>
+            <span class="eyebrow"><span class="dot"></span> TechWisee &middot; Electronics Discovery</span>
           </div>
 
           <h1 class="hero-headline">Find the tech that fits your life.</h1>
           <p class="hero-lead">
-            Explore electronics, compare cross-retailer prices, and discover hardware tailored to how you actually work, create, and play.
+            Explore electronics, compare specifications, and discover hardware tailored to how you work, create, and play.
           </p>
 
           <form class="hero-search-form" data-action="hero-search-submit" role="search" aria-label="Search electronics">
@@ -226,9 +168,6 @@ export function renderLanding() {
             <button type="button" class="btn btn-secondary btn-sm" data-action="go-match">
               ${icon('sliders', 15)} Find My Match
             </button>
-            <button type="button" class="btn btn-secondary btn-sm" data-action="go-price-radar">
-              ${icon('radar', 15)} Price Radar
-            </button>
             <button type="button" class="btn btn-ghost btn-sm" data-action="scroll-discoveries">
               Today's Discoveries ${icon('chevron-right', 15)}
             </button>
@@ -245,7 +184,7 @@ export function renderLanding() {
             <h2 class="section-title">Today's Tech Discoveries</h2>
           </div>
           <p class="section-desc">
-            A balanced mix of popular hardware, strong-value picks, standout engineering, and models with cross-retailer Price Radar insights.
+            Explore popular hardware, good-value picks, and models with distinctive features.
           </p>
         </div>
 
@@ -316,7 +255,7 @@ export function renderLanding() {
                   <span class="cat-editorial-name">${escapeHtml(cat.name)}</span>
                   <span class="cat-editorial-tagline">${escapeHtml(cat.tagline || cat.description || '')}</span>
                 </span>
-                <span class="cat-editorial-meta">Specs &amp; Price Radar</span>
+                <span class="cat-editorial-meta">Browse products</span>
               </button>
             `
                   )
@@ -344,40 +283,6 @@ export function renderLanding() {
             <button type="button" class="btn btn-secondary btn-lg" data-action="go-compare">
               ${icon('git-compare', 16)} Compare Two Models
             </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="price-radar-intro">
-      <div class="container">
-        <div class="section-header">
-          <div>
-            <span class="eyebrow"><span class="dot"></span> Cross-Retailer Comparison (Demo)</span>
-            <h2 class="section-title">Price Radar</h2>
-          </div>
-          <p class="section-desc">
-            Compare the exact same product, model, and configuration across Amazon India, Flipkart, Croma, and Reliance Digital to spot lower prices and illustrative savings (demo data).
-          </p>
-        </div>
-
-        <div class="radar-intro-shell">
-          <div class="radar-mini-grid">
-            ${renderRadarPreviewCards()}
-          </div>
-
-          <div class="radar-intro-footer">
-            <div style="font-size:13.5px; color:var(--ink-secondary); max-width:620px;">
-              <strong>Transparency:</strong> Price Radar currently uses clearly labelled illustrative demonstration listings—no live retail scraping is claimed.
-            </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" data-action="go-price-radar">
-                ${icon('radar', 16)} Explore Price Radar
-              </button>
-              <button type="button" class="btn btn-secondary" data-action="open-search">
-                ${icon('search', 15)} Search a Product
-              </button>
-            </div>
           </div>
         </div>
       </div>
