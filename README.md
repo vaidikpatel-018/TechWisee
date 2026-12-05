@@ -30,7 +30,7 @@ Backend engines and Flask HTTP routes are decoupled from raw data storage behind
 - **In-Memory Indexing & Mutation Isolation (`in_memory.py`)**: `InMemoryProductRepository`, `InMemoryOfferRepository`, and `InMemoryPriceHistoryRepository` pre-build category/brand indexes, chronological histories, and legacy compatibility views once at initialization and return defensive `copy.deepcopy` copies on reads. Engines avoid N+1 query loops through batch calls (`get_by_ids`, `get_offers_by_product_ids`, `get_histories_by_product_ids`).
 - **Dependency Injection (`provider.py` + `app.py`)**: `RepositoryContainer`, `create_app(repositories=...)`, `resolve_repositories(...)`, and `override_repositories(...)` (`contextvars`) support clean per-app and per-test substitution with synthetic datasets while preserving existing public engine signatures.
 - **Error Handling Contract (`exceptions.py`)**: Storage layers distinguish normal missing records (`None`, `[]`, `{}`) from invalid query arguments (`InvalidRepositoryQueryError` → HTTP `400`) and backing-store outages (`DataSourceUnavailableError` / `RepositoryError` → HTTP `503`) without leaking internal stack traces or converting failures into empty successful responses.
-- **Future PostgreSQL Integration Strategy (Step 4)**: Engine modules contain zero SQL/ORM dependencies (`Step 4B` implements SQLAlchemy 2.x models, Alembic DDL migrations, and PostgreSQL read repositories; `Step 4C` implements idempotent demo seeding & safe rollback).
+- **Future PostgreSQL Integration Strategy (Step 4)**: Engine modules contain zero SQL/ORM dependencies (`Step 4B` implements SQLAlchemy 2.x models, Alembic DDL migrations, and PostgreSQL read repositories; `Step 4C` implements transactional demo seeding, integrity verification, and safe seed-specific rollback).
 
 ## PostgreSQL Schema & Persistence Architecture (Phase 2.2, Step 4B)
 
@@ -71,6 +71,11 @@ techwise/
 │   │   ├── gtin.py                    # GS1 GTIN-8/UPC-12/EAN-13/GTIN-14 check-digit normalizer
 │   │   ├── models.py                  # SQLAlchemy 2.x 12-table declarative schema definitions
 │   │   └── session.py                 # Bounded pooling & REPEATABLE READ READ ONLY session manager
+│   ├── demo_migration/
+│   │   ├── cli.py                     # CLI entry point (dry-run, apply, verify, rollback-preview, rollback)
+│   │   ├── manifest.py                # Authoritative source extraction & deterministic checksums
+│   │   ├── mapper.py                  # 12-table relational mapping & zero-fabrication validation
+│   │   └── pipeline.py                # Atomic locked seeding, verification & safe seed rollback
 │   ├── normalization/                 # Step 2A spreadsheet/pilot normalization pipeline
 │   ├── repositories/
 │   │   ├── _validation.py             # Shared query identifier, pagination & date validation helpers
@@ -87,9 +92,11 @@ techwise/
     ├── step3_parity_fixtures.py       # Pre-Step-3 engine & API baseline parity fixtures
     ├── test_catalog_migration.py      # Canonical data, sentinel removal & baseline parity tests
     ├── test_db_step4b_unit.py         # Step 4B schema, Alembic DDL, GTIN, fail-closed & session tests
+    ├── test_demo_migration_step4c_unit.py # Step 4C manifest determinism, mapping & CLI guard tests
     ├── test_engine.py                 # API endpoints, comparison, search, Radar, quarantine tests
     ├── test_normalization.py          # Category schema & XLSX normalization tests
-    ├── test_postgres_integration_step4b.py # Disposable live PostgreSQL integration tests
+    ├── test_postgres_integration_step4b.py # Disposable live PostgreSQL Step 4B schema & repo tests
+    ├── test_postgres_integration_step4c.py # Disposable live PostgreSQL Step 4C seed & rollback tests
     ├── test_recommender_step2c.py     # Step 2C utility, tolerance, stale offer, capability & UI tests
     └── test_repositories_step3.py     # Step 3 repository contracts, batch, DI, error & parity tests
 ```
@@ -139,25 +146,79 @@ techwise/
    ```
    To switch back to the in-memory demo catalog, unset `TECHWISEE_STORAGE_BACKEND` or set `TECHWISEE_STORAGE_BACKEND=memory`.
 
+## Transactional Demo Data Migration & Safe Rollback (Phase 2.2, Step 4C)
+
+Step 4C transfers the canonical Python demonstration datasets into PostgreSQL cleanly inside `backend/demo_migration/` without duplicating source definitions or misrepresenting demo data as verified market intelligence:
+
+- **Architecture (`backend/demo_migration/`)**:
+  - `manifest.py`: Extracts directly from `CATEGORIES`, `CANONICAL_PRODUCTS`, `DEMO_PRICE_RADAR`, `QUARANTINED_PRICE_RADAR`, `DEMO_PRICE_HISTORY`, and `QUARANTINED_PRICE_HISTORY`, producing seed version `step4c_demo_seed_v1`, product IDs SHA-256 `81753beeb937e913b4f5278d2893e00dc377aec560589b56d1d322901ae6f850`, and deterministic manifest checksum `afe53383cac528faaa8383b3cc69f2bd7889108e747d7495347f9438621da4f8`.
+  - `mapper.py`: Maps to all 12 tables with pre-flight validation, conservative 1:1 `product_families` (`fam-<id>` so distinct configurations are never merged by name similarity), preserved `catalog_position` (`0..125`), preserved 5 binary-1024 `storage_gb` ambiguities and unknown laptop `battery_wh`, removed audio sentinels (`None`), internal demo-only listing IDs (`demo-internal:<scope>:<pid>:<retailer_slug>:<idx>`), and zero fabricated GTINs/MPNs/seller IDs/verification dates.
+  - `pipeline.py`: Executes `dry-run` / `verify` / `rollback-preview` inside `REPEATABLE READ` + `READ ONLY` transactions (zero writes) and `apply` inside a single `READ COMMITTED` transaction serialized by `pg_advisory_xact_lock`, verifying full post-insertion integrity before commit. On mid-migration error, all domain writes roll back atomically (`T1`), while an isolated secondary transaction (`T2`) records `ingestion_runs.status = 'failed'` without touching domain tables.
+- **Expected Migrated Record Counts**:
+  - `12` categories, `53` brands, `126` product families, `126` product variants (`is_demo=true`, `data_origin='demo'`, `spec_verification='unverified'`), `444` evaluation metric slots (`441` present, `3` `not_applicable` wired headphone `mic_score`, `scale_min=NULL`, `evaluated_at=NULL`, `is_independent_benchmark=false`).
+  - `4` retailers, `82` individual demo offers (`75` active across `22` variants; `7` quarantined across `2` variants; `offer_verification='unverified'`, `discount_verified=false`, `variant_match_confidence='demo_illustrative'`, `last_checked_at=NULL`, `last_verified_at=NULL`, `source_reported_at` preserved).
+  - `144` monthly `price_observations` (`132` active across `11` variants; `12` quarantined across `1` variant; `observation_granularity='month'`, `observed_at=NULL`, `retailer_id=NULL`, `verification_status='unverified'`).
+  - `3` `quarantine_records` (`lap-zenbook-14` `offer_bundle`, `lap-pavilion-aero` `offer_bundle`, `lap-zenbook-14` `price_history_series`), `1` `data_sources` (`techwisee_demo_reference_catalog`), `1` `ingestion_runs` (`demo-seed:step4c_demo_seed_v1:afe53383cac5:1`), and `165` `field_provenance` rows (`source_url=NULL`, `verified_at=NULL`, `verified_by=NULL`).
+- **Required Database Roles & Permissions**:
+  - `dry-run`, `verify`, `rollback-preview`: run using `TECHWISEE_DATABASE_URL` (`techwisee_app_ro`, `SELECT`-only).
+  - `apply`: runs using `TECHWISEE_INGESTION_DATABASE_URL` (`techwisee_ingest`, `SELECT/INSERT/UPDATE` and append-only `SELECT/INSERT` on `price_observations`, zero `DELETE`).
+  - `rollback`: runs strictly using `TECHWISEE_MIGRATION_DATABASE_URL` (`techwisee_migrator`, never Alembic `downgrade`).
+- **CLI Commands** (explicit `--target-db` required for mutating/destructive operations):
+  ```powershell
+  # 1. Read-only dry run (0 DB writes)
+  python -m backend.demo_migration.cli dry-run --target-db techwisee
+
+  # 2. Transactional demo seed apply (uses TECHWISEE_INGESTION_DATABASE_URL)
+  python -m backend.demo_migration.cli apply --target-db techwisee --confirm-apply
+
+  # 3. Read-only post-migration integrity & quarantine isolation verification (0 DB writes)
+  python -m backend.demo_migration.cli verify --target-db techwisee
+
+  # 4. Read-only rollback preview (0 DB writes)
+  python -m backend.demo_migration.cli rollback-preview --target-db techwisee --seed-version step4c_demo_seed_v1
+
+  # 5. Controlled seed-specific rollback (uses TECHWISEE_MIGRATION_DATABASE_URL; test DB / explicit cleanup only)
+  python -m backend.demo_migration.cli rollback --target-db techwisee_test --database-url-env TECHWISEE_TEST_DATABASE_URL --seed-version step4c_demo_seed_v1 --confirm-rollback
+  ```
+- **Idempotency & Safety Limitations**: Re-running an unchanged seed is an idempotent no-op (`status: "already_seeded"`, `records_inserted: 0`), while changed source checksums (`ChecksumMismatchError`), differing active seed versions (`SeedConflictError`), or colliding external/verified records (`ExternalDataConflictError`) fail closed without overwriting data. Rollback preview and rollback accept only completed demo seed runs from a demo source, including runs completed with warnings. Rollback deletes only unshared, unmodified demo-owned rows for the specified seed run in dependency-safe order, preserves shared reference rows still in use, refuses when external dependents or subsequent `last_ingestion_run_id` edits exist, and retains `data_sources` + `ingestion_runs(status='rolled_back')` audit records.
+- **Provenance supersession**. Rollback refuses when a provenance row in the seed points to a superseding row or when external provenance references the seed's provenance. The same-field foreign key and per-run uniqueness make a linked row pair ineligible for deletion as a single seed. Rollback locks the seed variants and provenance before checking dependent records so new foreign-key references cannot enter between the checks and deletion.
+- **CLI results**. Successful operations return exit code `0` and JSON on stdout. Database configuration, connection, and SQL errors return exit code `1` and a JSON error on stderr with the `error` and `message` fields. A completed dry run with conflicts, verification with discrepancies, or rollback preview with blockers returns exit code `2` and its normal JSON report on stdout.
+
 ## Running Tests & Disposable PostgreSQL Integration Tests
 
-1. **Standard Suite (Unit, Recommender, Normalization, Repository & Offline Step 4B Tests)**:
+1. **Focused offline Step 4C and test safety checks**.
    ```bash
-   python -m unittest discover -s tests -v
+   python -m unittest discover -s tests -p "test_demo_migration_step4c_unit.py" -v
+   python -m unittest discover -s tests -p "test_demo_provenance_rollback.py" -v
+   python -m unittest discover -s tests -p "test_demo_seed_integrity.py" -v
+   python -m unittest discover -s tests -p "test_postgres_test_safety.py" -v
    ```
-   *Note*: Live PostgreSQL tests in `tests/test_postgres_integration_step4b.py` skip explicitly unless `TECHWISEE_TEST_DATABASE_URL` points to a reachable disposable PostgreSQL test database (never SQLite).
-2. **Disposable Live PostgreSQL Integration Suite**:
-   Create an isolated empty test database (`techwisee_test`) owned by `techwisee_migrator`, then run:
+2. **Full suite with disposable PostgreSQL**. Full discovery includes the Step 4B and Step 4C live integration suites. They skip if `TECHWISEE_TEST_DATABASE_URL` is unset. An invalid or unreachable configured URL fails setup. The URL must use `techwisee_migrator` and an explicit direct PostgreSQL TCP host for the exact database name `techwisee_test`. The legacy `TECHWISEE_ALLOW_TEST_DB_RESET` override has no effect.
+
+   Confirm that the target database is disposable and provision the test database roles before running. Step 4C uses `techwisee_app_ro` and `techwisee_ingest` credentials from the runtime and ingestion settings, so both must specify the same host and port as the test URL. The suite connects those roles to `techwisee_test`, verifies the server, database, and roles before setup can write, and checks identity again on connection checkout. Both suites restore object grants after each schema upgrade. The roles must already exist with test database connection privileges.
+
    ```powershell
    $env:TECHWISEE_TEST_DATABASE_URL = "postgresql+psycopg://techwisee_migrator:CHANGE_ME_MIGRATOR@127.0.0.1:5432/techwisee_test"
    python -m unittest discover -s tests -v
    ```
 
+   To verify the live suites independently or in either order after approval, run their discovery patterns individually.
+
+   ```powershell
+   python -m unittest discover -s tests -p "test_postgres_integration_step4b.py" -v
+   python -m unittest discover -s tests -p "test_postgres_integration_step4c.py" -v
+   ```
+
+   Step 4C includes CLI tests that compare table contents before and after read-only operations, and a memory/PostgreSQL smoke test covering the catalog, recommendations, search, comparison, Price Radar, price timing, and quarantine isolation.
+
+   Final Step 4C verification on PostgreSQL 17.12 passed 4 Step 4B tests and 10 Step 4C tests independently, all 14 in each execution order, and all 136 tests under `python -B -m unittest discover -s tests -v` with zero failures, errors, or skips. Mutations ran only on `techwisee_test`. Read-only `verify` passed on development `techwisee`, and fingerprints of all 12 development tables matched before and after. See [PROJECT_STATUS.md](PROJECT_STATUS.md#final-live-verification) for the recorded results.
+
 ## Known Limitations & Safe Troubleshooting
 
-- **Step 4B Scope Boundary**: Full 126-product demo seeding and safe rollback (`Step 4C`), dual-backend benchmarks (`Step 5`), and external/pilot workbook DB ingestion (`Step 6`) are not implemented yet. Connecting Flask with `TECHWISEE_STORAGE_BACKEND=postgres` against an empty migrated database serves an empty catalog cleanly (`total_products: 0`).
+- **Step 4C Scope Boundary**: `memory` remains the default runtime backend (`TECHWISEE_STORAGE_BACKEND=memory`). Full dual-backend parity & performance benchmarking (`Step 5`) and external/pilot workbook DB ingestion (`Step 6`) are not implemented yet. Connecting Flask with `TECHWISEE_STORAGE_BACKEND=postgres` against the seeded `techwisee` DB serves the 126 demo records honestly with `is_demo_data: true` and `data_origin: "demo"`.
+- **Collation Note**: `InMemoryProductRepository.get_brands_by_category()` uses Python codepoint sorting (`ASUS` before `Acer`/`Apple`), whereas `PostgreSQLProductRepository.get_brands_by_category()` uses SQL `ORDER BY canonical_name ASC` locale collation (`Acer`, `Apple`, `ASUS`). Both return identical brand sets.
 - **Connection Failures (`503`)**: Check `pg_isready -h 127.0.0.1 -p 5432` and verify `TECHWISEE_DATABASE_URL` matches `.env`/PostgreSQL service status. Flask never masks outages with demo fallback data.
-- **Permission Denied (`techwisee_app_ro`)**: Re-run `sql/provision_roles.sql` as `postgres` after `alembic upgrade head` so table `SELECT` and `fn_is_valid_gs1_gtin14` `EXECUTE` grants apply to newly created tables.
-- **Never Reset Non-Test Databases**: Integration tests refuse to truncate/downgrade databases unless `"test"` is in the database name (or `TECHWISEE_ALLOW_TEST_DB_RESET=1` is set deliberately).
+- **Permission Denied (`techwisee_app_ro` / `techwisee_ingest`)**: Re-run `sql/provision_roles.sql` as `postgres` after `alembic upgrade head` so table/sequence grants and `fn_is_valid_gs1_gtin14` `EXECUTE` grants apply to newly created objects.
+- **Checksum Mismatch or Seed Conflict on `apply`**: If source demo files changed intentionally, explicitly preview and roll back the previous demo seed before applying a new `seed_version`; never force-overwrite modified or external records.
 
 > **Transparency Note**: All built-in catalogue products, specifications, reference prices (`demo_reference` / `importer_estimate`), historical monthly price series, illustrative ratings, and retailer Price Radar offers are **unverified illustrative demonstration data** (`is_demo: true`, `data_origin: "demo"`, placeholder `example.com` URLs). Nothing in the built-in demonstration dataset is claimed to be independently verified live retail or manufacturer-audited data. The recommendation engine uses deterministic category weights, domain-anchored diminishing-returns curves, and explicit specification coverage adjustments rather than a trained machine learning model.

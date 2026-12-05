@@ -3,7 +3,7 @@ Step 4B Live PostgreSQL Integration Test Suite.
 
 Runs ONLY against an explicitly provisioned, disposable PostgreSQL database
 configured via `TECHWISEE_TEST_DATABASE_URL` (never SQLite, never silent demo fallback).
-Uses minimal synthetic fixtures and skips explicitly when PostgreSQL is unavailable.
+Uses minimal synthetic fixtures and skips if the test URL is unset.
 """
 
 from datetime import date, datetime, timezone
@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import create_app
-from backend.db.config import DatabaseConfig, ensure_dotenv_loaded, load_test_database_url
+from backend.db.config import DatabaseConfig
 from backend.db.models import (
     Brand,
     Category,
@@ -43,65 +43,49 @@ from backend.repositories import (
     PostgreSQLProductRepository,
     RepositoryContainer,
 )
+from postgres_test_safety import MIGRATOR, alembic_test_connection, load_verified_test_database, restore_test_role_grants
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ensure_dotenv_loaded()
-_TEST_URL = load_test_database_url()
 
 
-def _is_disposable_test_db(url) -> bool:
-    db_name = (url.database or "").lower()
-    return ("test" in db_name) or (os.environ.get("TECHWISEE_ALLOW_TEST_DB_RESET") == "1")
-
-
-def _can_reach_test_db() -> tuple[bool, str]:
-    if _TEST_URL is None:
-        return False, "Blocked: TECHWISEE_TEST_DATABASE_URL is not configured."
-    if not _is_disposable_test_db(_TEST_URL):
-        return False, (
-            f"Blocked: Database {_TEST_URL.database!r} is not marked disposable "
-            "(include 'test' in database name or set TECHWISEE_ALLOW_TEST_DB_RESET=1)."
-        )
-    eng = create_engine(_TEST_URL, pool_pre_ping=True)
-    try:
-        with eng.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        return True, ""
-    except Exception as exc:
-        return False, f"Blocked: PostgreSQL test DB unreachable ({type(exc).__name__})."
-    finally:
-        eng.dispose()
-
-
-_PG_AVAILABLE, _PG_SKIP_REASON = _can_reach_test_db()
-
-
-@unittest.skipUnless(_PG_AVAILABLE, _PG_SKIP_REASON)
 class Step4BPostgresIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        assert _TEST_URL is not None
-        cls.admin_url = _TEST_URL
+        cls.target = load_verified_test_database()
+        cls.admin_url = cls.target.url_for(MIGRATOR)
         cls.alembic_cfg = Config(os.path.join(REPO_ROOT, "alembic.ini"))
         cls.alembic_cfg.set_main_option("script_location", os.path.join(REPO_ROOT, "alembic"))
-        cls.alembic_cfg.set_main_option(
-            "sqlalchemy.url", cls.admin_url.render_as_string(hide_password=False)
+        cls.admin_engine = cls.target.guard_engine(
+            create_engine(cls.admin_url, isolation_level="AUTOCOMMIT", future=True)
         )
-        cls.admin_engine = create_engine(cls.admin_url, isolation_level="AUTOCOMMIT", future=True)
+        cls.addClassCleanup(cls.admin_engine.dispose)
 
         # Fresh disposable migration lifecycle check: downgrade -> upgrade -> downgrade -> upgrade
-        command.downgrade(cls.alembic_cfg, "base")
-        command.upgrade(cls.alembic_cfg, "head")
-        command.downgrade(cls.alembic_cfg, "base")
-        command.upgrade(cls.alembic_cfg, "head")
+        with alembic_test_connection(cls.alembic_cfg, cls.admin_engine) as conn:
+            command.downgrade(cls.alembic_cfg, "base")
+            command.upgrade(cls.alembic_cfg, "head")
+            restore_test_role_grants(conn)
+            command.downgrade(cls.alembic_cfg, "base")
+            command.upgrade(cls.alembic_cfg, "head")
+            restore_test_role_grants(conn)
 
-    @classmethod
-    def tearDownClass(cls) -> None:
-        if hasattr(cls, "admin_engine"):
-            cls.admin_engine.dispose()
+    def test_schema_recreation_restores_least_privilege_object_grants(self):
+        with self.admin_engine.connect() as conn:
+            privileges = conn.execute(text("""
+                SELECT
+                    has_table_privilege('techwisee_app_ro', 'public.product_variants', 'SELECT'),
+                    has_table_privilege('techwisee_app_ro', 'public.product_variants', 'INSERT'),
+                    has_table_privilege('techwisee_ingest', 'public.product_variants', 'UPDATE'),
+                    has_table_privilege('techwisee_ingest', 'public.price_observations', 'INSERT'),
+                    has_table_privilege('techwisee_ingest', 'public.price_observations', 'DELETE'),
+                    has_table_privilege('techwisee_ingest', 'public.price_observations', 'UPDATE'),
+                    has_table_privilege('techwisee_ingest', 'public.alembic_version', 'SELECT'),
+                    has_sequence_privilege('techwisee_ingest', pg_get_serial_sequence('public.retailers', 'id'), 'USAGE'),
+                    has_function_privilege('techwisee_ingest', 'public.fn_is_valid_gs1_gtin14(character)', 'EXECUTE')
+            """)).one()
+        self.assertEqual(tuple(privileges), (True, False, True, True, False, False, False, True, True))
 
     def setUp(self) -> None:
-        assert _TEST_URL is not None
         with self.admin_engine.connect() as conn:
             conn.execute(
                 text(
@@ -113,7 +97,7 @@ class Step4BPostgresIntegrationTests(unittest.TestCase):
             )
 
         self.ro_manager = ReadOnlySessionManager(
-            create_readonly_engine(DatabaseConfig(url=_TEST_URL))
+            self.target.guard_engine(create_readonly_engine(DatabaseConfig(url=self.admin_url)))
         )
         self.repos = RepositoryContainer(
             products=PostgreSQLProductRepository(self.ro_manager),

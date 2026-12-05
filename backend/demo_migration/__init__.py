@@ -1,0 +1,61 @@
+"""TechWisee Transactional Demo Data Migration Package (Phase 2.2 Step 4C)."""
+
+from backend.demo_migration.manifest import (
+    DEMO_SEED_VERSION,
+    DEMO_SOURCE_KEY,
+    EXPECTED_CATALOG_PRODUCT_IDS_SHA256,
+    DemoSourceManifest,
+    build_demo_source_manifest,
+    compute_product_ids_checksum,
+)
+from backend.demo_migration.mapper import (
+    DemoMigrationValidationError,
+    MappedDemoDataset,
+    build_demo_listing_id,
+    map_and_validate_manifest,
+    map_availability_status,
+    slugify_identifier,
+)
+from backend.demo_migration.pipeline import (
+    ChecksumMismatchError,
+    ConcurrentSeedLockError,
+    DemoMigrationError,
+    DemoMigrationSafetyError,
+    ExternalDataConflictError,
+    IntegrityVerificationError,
+    RollbackRefusedError,
+    SeedConflictError,
+    apply_demo_migration,
+    dry_run_demo_migration,
+    preview_demo_rollback,
+    rollback_demo_migration,
+    verify_demo_migration,
+)
+
+__all__ = [
+    "ChecksumMismatchError",
+    "ConcurrentSeedLockError",
+    "DEMO_SEED_VERSION",
+    "DEMO_SOURCE_KEY",
+    "DemoMigrationError",
+    "DemoMigrationSafetyError",
+    "DemoMigrationValidationError",
+    "DemoSourceManifest",
+    "EXPECTED_CATALOG_PRODUCT_IDS_SHA256",
+    "ExternalDataConflictError",
+    "IntegrityVerificationError",
+    "MappedDemoDataset",
+    "RollbackRefusedError",
+    "SeedConflictError",
+    "apply_demo_migration",
+    "build_demo_listing_id",
+    "build_demo_source_manifest",
+    "compute_product_ids_checksum",
+    "dry_run_demo_migration",
+    "map_and_validate_manifest",
+    "map_availability_status",
+    "preview_demo_rollback",
+    "rollback_demo_migration",
+    "slugify_identifier",
+    "verify_demo_migration",
+]
