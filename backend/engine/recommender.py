@@ -48,6 +48,28 @@ def _is_external(product: Dict[str, Any]) -> bool:
     return product.get("is_demo") is False or product.get("data_origin") == "external"
 
 
+def _has_external_evidence_coverage(scoring: Dict[str, Any]) -> bool:
+    return scoring["evidence_coverage"] >= MIN_EXTERNAL_EVIDENCE_COVERAGE
+
+
+def assess_specification_recommendation(product: dict, answers: dict, mandatory_flags: dict) -> dict:
+    """Assess a staged specification projection without prices, offers or repositories."""
+    category = product["category"]
+    scoring = score_candidate(product, category, answers, compute_dynamic_weights(category, answers), set(), {})
+    blockers = []
+    if not _has_external_evidence_coverage(scoring):
+        blockers.append({"code": "insufficient_weighted_evidence", "field": "specifications"})
+    budget = resolve_budget_target(category, answers, mandatory_flags)
+    for constraint in extract_constraints(category, answers, mandatory_flags, budget):
+        status, message = constraint["eval_fn"](product, {"has_price": False, "effective_price": None})
+        if status != "pass":
+            blockers.append({"code": "requirement_unknown" if status == "unknown" else "requirement_failed",
+                             "field": constraint["question_id"], "reason": message})
+    return {"evidence_coverage": scoring["evidence_coverage"],
+            "minimum_evidence_coverage": MIN_EXTERNAL_EVIDENCE_COVERAGE,
+            "missing_weighted_features": scoring["missing_features"], "blockers": blockers}
+
+
 def recommend_products(
     category_id: str,
     answers: Dict[str, Any],
@@ -156,7 +178,7 @@ def recommend_products(
             budget_tradeoff=tradeoff,
             config=DEFAULT_SCORING_CONFIG,
         )
-        if external and scoring["evidence_coverage"] < MIN_EXTERNAL_EVIDENCE_COVERAGE:
+        if external and not _has_external_evidence_coverage(scoring):
             return None
         return scoring, tradeoff
 

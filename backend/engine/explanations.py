@@ -13,7 +13,7 @@ single compromise note per recommended product:
 
 from typing import Any, Dict, List, Optional
 
-from backend.data.compat import get_spec_or_eval
+from backend.data.compat import get_field_state, get_spec_or_eval
 from backend.utils import format_inr
 
 
@@ -24,6 +24,16 @@ def _are_evaluations_verified(product: Dict[str, Any]) -> bool:
         and evals.get("evaluation_origin") != "demo_editorial"
         and bool(evals.get("is_independent_benchmark"))
     )
+
+
+def _is_demo(product: Dict[str, Any]) -> bool:
+    return product.get("is_demo") is not False and product.get("data_origin") != "external"
+
+
+def _listed_spec(product: Dict[str, Any], key: str) -> Any:
+    if _is_demo(product) or get_field_state(product, key) == "present":
+        return get_spec_or_eval(product, key)
+    return None
 
 
 def _format_budget_reason(
@@ -78,11 +88,11 @@ def _category_spec_reasons(
         ram_gb = get_spec_or_eval(product, "ram_gb")
         if str(answers.get("ram", "")) in ("8", "16", "32", "64") and ram_gb is not None and ram_gb >= int(answers["ram"]):
             reasons.append(f"Meets your {answers['ram']} GB RAM target ({int(ram_gb)} GB listed)")
-        gpu_label = get_spec_or_eval(product, "gpu_label")
+        gpu_label = _listed_spec(product, "gpu_label")
         cpu_label = get_spec_or_eval(product, "cpu_label")
         gpu_score = get_spec_or_eval(product, "gpu_score")
         refresh_hz = get_spec_or_eval(product, "refresh_hz")
-        if answers.get("usage") == "gaming" and gpu_label and (gpu_score or 0) >= 7.0:
+        if answers.get("usage") == "gaming" and gpu_label and (gpu_score or 0) >= 7.0 and (_is_demo(product) or verified_evals):
             hz_part = f" and {int(refresh_hz)}Hz display" if refresh_hz else ""
             reasons.append(f"{gpu_label}{hz_part} (high {rating_qual} for gaming)")
         elif answers.get("usage") == "programming" and cpu_label and ram_gb:
@@ -90,9 +100,10 @@ def _category_spec_reasons(
         elif answers.get("usage") == "creative" and get_spec_or_eval(product, "is_oled_or_wide_gamut"):
             disp = get_spec_or_eval(product, "display_label") or "wide-gamut display"
             reasons.append(f"Wide-gamut {disp} listed for colour work")
-        bat_hrs = get_spec_or_eval(product, "battery_hours")
+        bat_hrs = _listed_spec(product, "battery_hours")
         if bat_hrs is not None and bat_hrs >= 11.0:
-            reasons.append(f"Up to {bat_hrs:.1f}h manufacturer-rated / demo battery figure")
+            label = "manufacturer-rated / demo battery figure" if _is_demo(product) else "listed battery life"
+            reasons.append(f"Up to {bat_hrs:.1f}h {label}")
         weight_kg = get_spec_or_eval(product, "weight_kg")
         if weight_kg is not None and weight_kg <= 1.35:
             reasons.append(f"Compact {weight_kg:.2f} kg listed weight")
@@ -101,9 +112,10 @@ def _category_spec_reasons(
         cam_label = get_spec_or_eval(product, "camera_label")
         if (answers.get("usage") == "photography" or answers.get("camera_need") == "pro") and cam_label:
             reasons.append(f"Camera hardware listed: {cam_label}")
-        bat_mah = get_spec_or_eval(product, "battery_mah")
+        bat_mah = _listed_spec(product, "battery_mah")
         if bat_mah is not None and bat_mah >= 4800:
-            reasons.append(f"{int(bat_mah):,} mAh rated battery capacity (demo spec)")
+            demo_label = " (demo spec)" if _is_demo(product) else ""
+            reasons.append(f"{int(bat_mah):,} mAh rated battery capacity{demo_label}")
         sw_yrs = get_spec_or_eval(product, "software_years")
         if sw_yrs is not None and sw_yrs >= 6:
             reasons.append(f"Up to {int(sw_yrs)} years of OS updates listed")
@@ -236,7 +248,7 @@ def build_compromise_note(
         return f"Incomplete spec coverage ({len(missing)} key detail{'s' if len(missing) > 1 else ''} missing)"
 
     if category_id == "laptops":
-        bat = get_spec_or_eval(product, "battery_hours")
+        bat = _listed_spec(product, "battery_hours")
         w = get_spec_or_eval(product, "weight_kg")
         if bat is not None and bat < 7.0 and answers.get("usage") != "gaming":
             return f"Shorter ~{bat:g}h rated battery life — best suited near power outlets"
@@ -286,7 +298,7 @@ def build_product_explanation(
     if product.get("brand") in preferred and len(reasons) < 3:
         reasons.append(f"From your selected brand preference ({product['brand']})")
 
-    if len(reasons) < 2:
+    if len(reasons) < 2 and _is_demo(product):
         for h in product.get("highlights") or []:
             if len(reasons) >= 3:
                 break

@@ -161,6 +161,16 @@ def _make_capability_constraint(
     }
 
 
+def _dedicated_gpu_from_specs(product: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+    if get_field_state(product, "gpu_label") == "present":
+        label = str(get_spec_or_eval(product, "gpu_label", "") or "").lower()
+        if "integrated" in label:
+            return "fail", "Integrated graphics only"
+        if any(token in label for token in ("rtx", "gtx", "radeon rx", "radeon pro", "arc pro")):
+            return "pass", None
+    return "unknown", "Dedicated GPU capability unconfirmed"
+
+
 def extract_constraints(
     category_id: str,
     answers: Dict[str, Any],
@@ -271,15 +281,7 @@ def extract_constraints(
                 "Allow integrated graphics laptops",
                 "Integrated graphics only (no dedicated GPU)",
                 "GPU capability unconfirmed",
-                extra_check=lambda p: (
-                    ("fail", "Integrated graphics only")
-                    if "integrated" in str(get_spec_or_eval(p, "gpu_label", "") or "").lower()
-                    else (
-                        ("pass", None)
-                        if any(tok in str(get_spec_or_eval(p, "gpu_label", "") or "").lower() for tok in ("rtx", "gtx", "radeon rx", "pro"))
-                        else ("unknown", "Dedicated GPU capability unconfirmed")
-                    )
-                ),
+                extra_check=_dedicated_gpu_from_specs,
             ))
 
     elif category_id == "smartphones":

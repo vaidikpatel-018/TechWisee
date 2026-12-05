@@ -10,6 +10,7 @@ from typing import Iterable
 
 from backend.categories.spec_schemas import SpecFieldDef, get_category_schema
 from backend.db.gtin import normalize_gtin
+from backend.engine.recommender import assess_specification_recommendation
 from backend.normalization.parsers import (
     clean_gpu_text,
     clean_processor_text,
@@ -20,14 +21,18 @@ from backend.normalization.parsers import (
     parse_ram,
     parse_storage,
 )
-from backend.normalization.sources import ProductSourceAdapter, RawProductRecord, SourcePolicy
+from backend.normalization.sources import PERMISSION_USES, ProductSourceAdapter, RawProductRecord, SourcePolicy
 
 
 MAX_RECORDS = 10
-REPORT_VERSION = "catalogue-dry-run-v1"
+KEY_VERSION = "catalogue-dry-run-v1"
+REPORT_VERSION = "catalogue-dry-run-v2"
 CATEGORIES = {"laptops", "smartphones"}
 IDENTITY = ("category", "brand", "model", "mpn", "gtin", "region_code")
+CONFIGURATION_LABELS = ("product_family", "manufacturer_model")
 CONFIG = ("processor", "ram_gb", "storage_gb")
+CONFIG_IDENTITY = ("category", "brand", "model", "region_code", *CONFIG)
+CATEGORY_MATERIAL_FIELDS = {"laptops": ("gpu",), "smartphones": ()}
 
 
 def _digest(value: object) -> str:
@@ -125,13 +130,13 @@ class _Row:
     locators: dict
     issues: list[dict]
 
-    def proof(self, field: str) -> bool:
+    def proof(self, field: str, *scopes: str) -> bool:
         item = self.record.evidence.get(self.locators.get(field, field))
         return (
             self.policy.kind in {"oem", "authorized_feed"}
             and item is not None
             and item.verified_at is not None
-            and item.scope == "exact_variant"
+            and item.scope in (scopes or ("exact_variant",))
         )
 
     def exact(self) -> bool:
@@ -139,25 +144,64 @@ class _Row:
             return False
         return any(self.values.get(field) and self.proof(field) for field in ("mpn", "gtin"))
 
+    def configuration_proof(self, field: str) -> bool:
+        if self.proof(field, "exact_variant", "configuration"):
+            return True
+        review = self.record.configuration_review
+        return bool(review and review.regional_differences_resolved and (
+            self.locators.get(field, field) in ("category", "brand", "model", "processor", *CONFIGURATION_LABELS,
+                                               *review.material_fields, *review.applicable_fields)
+            and self.proof(field, "family")
+        ))
+
+    def configuration_fields(self) -> tuple[str, ...]:
+        review = self.record.configuration_review
+        labels = tuple(name for name in CONFIGURATION_LABELS if self.states.get(name) == "present")
+        category_fields = CATEGORY_MATERIAL_FIELDS.get(self.values["category"], ())
+        known = tuple(name for name in category_fields if self.states.get(name) == "present" and self.configuration_proof(name))
+        reviewed = tuple(sorted(review.material_fields)) if review else ()
+        return tuple(dict.fromkeys(CONFIG_IDENTITY + labels + known + reviewed))
+
+    def verified_configuration(self) -> bool:
+        review = self.record.configuration_review
+        if review and not review.regional_differences_resolved:
+            return False
+        if self.exact() and self.values["model"] and self.proof("model"):
+            return all(self.states.get(field) == "present" and self.configuration_proof(field)
+                       for field in self.configuration_fields())
+        return bool(review and all(self.states.get(field) == "present" for field in CONFIGURATION_LABELS) and all(
+            self.states.get(field) == "present" and self.configuration_proof(field)
+            for field in self.configuration_fields()
+        ))
+
+    def configuration_key(self) -> str:
+        return _digest({field: value.casefold() if isinstance(value := self.values[field], str) else value
+                        for field in self.configuration_fields()})
+
 
 def _key(policy: SourcePolicy, record: RawProductRecord) -> str:
     # A new retrieval timestamp alone does not change the evidence or require an update.
     source = {**asdict(policy), "allowed_operations": sorted(policy.allowed_operations)}
+    if not policy.permissions:
+        source.pop("permissions")
+    assessments = {name: asdict(value) for name in ("configuration_review", "retail_listing")
+                   if (value := getattr(record, name)) is not None}
     return _digest({
-        "version": REPORT_VERSION,
+        "version": KEY_VERSION,
         "source": source,
         "record": record.external_record_key,
         "revision": record.revision,
         "url": record.source_url,
         "fields": dict(record.fields),
         "evidence": {key: asdict(value) for key, value in record.evidence.items()},
+        **assessments,
     })
 
 
 def _normalize(policy: SourcePolicy, record: RawProductRecord, key: str) -> _Row:
     values, states, locators, issues = {}, {}, {}, []
     fields = record.fields
-    for name in IDENTITY:
+    for name in IDENTITY + tuple(name for name in CONFIGURATION_LABELS if name in fields):
         raw = fields.get(name)
         value = _identity_value(name, raw) if not _missing(raw) else None
         if name == "category" and value not in CATEGORIES:
@@ -167,6 +211,9 @@ def _normalize(policy: SourcePolicy, record: RawProductRecord, key: str) -> _Row
 
     if values["category"]:
         schema = get_category_schema(values["category"])
+        review = record.configuration_review
+        if review and not set(review.material_fields + review.applicable_fields) <= schema.field_map().keys():
+            raise ValueError("Configuration review must reference objective category fields")
         resolution = _spec_value(schema.field_map()["resolution_label"], fields.get("resolution_label"))
         dimensions = resolution.split("x") if resolution else None
         for field in schema.objective_fields:
@@ -196,6 +243,8 @@ def _anchors(row: _Row) -> set[tuple]:
         anchors.add(("gtin", values["gtin"]))
     if category and brand and market and values.get("mpn"):
         anchors.add(("mpn", category, brand.casefold(), market, values["mpn"]))
+    if not (values.get("gtin") or values.get("mpn")) and row.verified_configuration():
+        anchors.add(("configuration", row.configuration_key()))
     return anchors
 
 
@@ -216,12 +265,12 @@ def _groups(rows: list[_Row]) -> list[list[_Row]]:
 
 def _priority(row: _Row, name: str) -> tuple:
     return (
-        not row.proof(name), not row.policy.upstream_reviewed,
-        "publish" not in row.policy.allowed_operations, row.policy.source_id, row.key,
+        not row.configuration_proof(name), not row.policy.permits("public_display"),
+        not row.proof(name), not row.policy.upstream_reviewed, row.policy.source_id, row.key,
     )
 
 
-def _field_provenance(row: _Row, name: str, selected: bool) -> dict:
+def _field_provenance(row: _Row, name: str, selected: bool, bound: bool) -> dict:
     input_field = row.locators.get(name, name)
     evidence = row.record.evidence.get(input_field)
     return {
@@ -237,18 +286,164 @@ def _field_provenance(row: _Row, name: str, selected: bool) -> dict:
         "scope": evidence.scope if evidence else None,
         "verified_at": evidence.verified_at if evidence else None,
         "exact_variant_evidence": row.proof(name),
+        "configuration_evidence": row.configuration_proof(name),
+        "bound_to_configuration": bound,
         "selected": selected,
         "licence": row.policy.licence,
         "attribution": row.policy.attribution,
     }
 
 
-def _group_report(rows: list[_Row], publication_licence: str | None) -> dict:
+def _permission_report(policy: SourcePolicy) -> dict:
+    decisions = {}
+    for use in PERMISSION_USES:
+        decision = policy.permissions.get(use)
+        decisions[use] = asdict(decision) if decision else {
+            "status": "allowed" if policy.permits(use) else "not_assessed",
+            "evidence_url": None,
+            "rationale": "Legacy source policy" if not policy.permissions else "No recorded decision for this use",
+        }
+    return {"licence": policy.licence, "attribution": policy.attribution,
+            "policy_reference": policy.policy_reference, "decisions": decisions}
+
+
+def _display_blocker(policy: SourcePolicy, publication_licence: str | None) -> str | None:
+    if not policy.permits("public_display"):
+        return "publication_rights_not_cleared"
+    licence = re.sub(r"[^A-Z0-9]", "", policy.licence.upper())
+    if ("BYSA40" in licence or "ATTRIBUTIONSHAREALIKE40" in licence) and publication_licence != "CC-BY-SA-4.0":
+        return "share_alike_output_licence_required"
+    return None
+
+
+def _specification_completeness(category: str | None, states: dict, winners: dict, bound: set[str]) -> dict:
+    required = get_category_schema(category).required_keys() if category else []
+    return {
+        "schema_required_total": len(required),
+        "schema_required_present": sum(states.get(field) == "present" for field in required),
+        "configuration_backed_required": sum(
+            field in winners and winners[field].key in bound and winners[field].configuration_proof(field)
+            for field in required
+        ),
+        "schema_required_missing_or_invalid": [field for field in required if states.get(field) != "present"],
+    }
+
+
+def _decision(blockers: list[dict]) -> dict:
+    return {"eligible": not blockers, "blockers": blockers}
+
+
+def _retail_capabilities(rows, values, winners, retail_status, display_blockers, publication_licence) -> tuple[dict, dict]:
+    blockers = list(display_blockers)
+    if retail_status != "verified_exact_variant":
+        blockers.append({"code": "retail_identity_not_verified", "field": "identity"})
+    matched = []
+    for row in rows:
+        listing = row.record.retail_listing
+        if listing is None or row.policy.kind not in {"oem", "authorized_feed"}:
+            continue
+        field = listing.identifier_field
+        if (field in winners and winners[field].proof(field) and
+                _identity_value(field, listing.identifier) == values[field]):
+            matched.append((row, listing))
+    cleared = [(row, listing) for row, listing in matched if not _display_blocker(row.policy, publication_licence)]
+    if not matched:
+        blockers.append({"code": "exact_listing_evidence_required", "field": "retail_listing"})
+    elif not cleared:
+        blockers.append({"code": "listing_rights_not_cleared", "field": "retail_listing"})
+    movement_blockers = list(blockers)
+    if not any(len(listing.observed_inr) >= 2 for _, listing in cleared):
+        movement_blockers.append({"code": "comparable_price_observations_required", "field": "price_history"})
+    return _decision(blockers), _decision(movement_blockers)
+
+
+def _assess_capabilities(rows, verified, bound, values, states, winners, conflicts, retail_status,
+                         publication_licence, answers, flags):
+    material = set(CONFIG_IDENTITY) | set(CONFIGURATION_LABELS) | set(CATEGORY_MATERIAL_FIELDS.get(values["category"], ()))
+    for row in rows:
+        if row.record.configuration_review:
+            material.update(row.record.configuration_review.material_fields)
+    if "resolution_label" in material:
+        material.update(("resolution_width_px", "resolution_height_px"))
+    identity_conflict = any(item["field"] in material for item in conflicts)
+    unresolved_region = any(row.record.configuration_review and
+                            not row.record.configuration_review.regional_differences_resolved for row in rows)
+    if identity_conflict or unresolved_region:
+        verified = []
+    identity_row = min(verified, key=lambda row: (-len(row.configuration_fields()), row.key), default=None)
+    configuration = {
+        "status": "conflicting" if identity_conflict else "verified_configuration" if identity_row else "unresolved",
+        "key": identity_row.configuration_key() if identity_row else None,
+        "product_family": values.get("product_family") or (values["model"] if identity_row else None),
+        "manufacturer_model": values.get("manufacturer_model") or (values["model"] if identity_row else None),
+        "defining_fields": list(identity_row.configuration_fields()) if identity_row else [],
+        "reviews": [asdict(row.record.configuration_review) for row in rows if row.record.configuration_review],
+    }
+    display_blockers = []
+    if not identity_row:
+        code = ("conflicting_configuration_evidence" if identity_conflict else
+                "material_regional_differences_unresolved" if unresolved_region else "configuration_identity_not_verified")
+        display_blockers.append({"code": code, "field": "identity"})
+
+    confirmed_specs, cleared_specs, withheld = {}, {}, []
+    defining_fields = set(identity_row.configuration_fields() if identity_row else CONFIG_IDENTITY)
+    for field, row in sorted(winners.items()):
+        retail_field = field in {"mpn", "gtin"}
+        proven = row.key in bound and (row.proof(field) if retail_field else row.configuration_proof(field))
+        rights = _display_blocker(row.policy, publication_licence)
+        if field in defining_fields and rights:
+            display_blockers.append({"code": rights, "field": field})
+        if not proven:
+            withheld.append({"code": "exact_field_evidence_required" if retail_field else
+                                     "configuration_field_evidence_required", "field": field})
+        if rights:
+            withheld.append({"code": rights, "field": field})
+        if field not in (*IDENTITY, *CONFIGURATION_LABELS) and proven:
+            confirmed_specs[field] = values[field]
+            if not rights:
+                cleared_specs[field] = values[field]
+
+    def recommendation_for(specs):
+        return assess_specification_recommendation({
+            "category": values["category"], "brand": values["brand"], "is_demo": False,
+            "objective_specs": specs,
+            "spec_field_states": {field: state if field in specs or state != "present" else "missing"
+                                  for field, state in states.items()},
+        }, answers, flags)
+
+    evidence = recommendation_for(confirmed_specs) if identity_row else None
+    recommendation = list(display_blockers)
+    public_evidence = recommendation_for(cleared_specs) if identity_row and not display_blockers else None
+    if evidence:
+        recommendation.extend((public_evidence or evidence)["blockers"])
+    offer, movement = _retail_capabilities(rows, values, winners, retail_status, display_blockers, publication_licence)
+    eligibility = {
+        "search_and_discovery": _decision(display_blockers),
+        "product_detail": _decision(display_blockers),
+        "specification_comparison": _decision(display_blockers),
+        "personalized_recommendations": {**_decision(recommendation), "configuration_evidence_assessment": evidence,
+                                         "public_evidence_assessment": public_evidence},
+        "retailer_offer_matching": offer,
+        "price_movement_tracking": movement,
+    }
+    return configuration, eligibility, withheld
+
+
+def _group_report(rows: list[_Row], publication_licence: str | None, answers: dict, mandatory_flags: dict) -> dict:
+    verified = [row for row in rows if row.verified_configuration()]
+    identifiers = ("mpn", "gtin")
+    exact_links = {(field, row.values[field]) for row in verified if row.exact()
+                   for field in identifiers if row.values[field] and row.proof(field)}
+    bound = {row.key for row in verified}
+    bound.update(row.key for row in rows if any(
+        (field, row.values[field]) in exact_links and row.proof(field) for field in identifiers
+    ))
     keys = sorted({key for row in rows for key in row.states})
     values, states, provenance, winners = {}, {}, {}, {}
     conflicts = []
     for key in keys:
-        observations = sorted((row for row in rows if key in row.states), key=lambda row: _priority(row, key))
+        observations = sorted((row for row in rows if key in row.states),
+                              key=lambda row: (row.key not in bound, _priority(row, key)))
         present = [row for row in observations if row.states[key] == "present"]
         # Provider names can differ in case, but a retail model code or configuration must agree.
         distinct = {
@@ -269,7 +464,7 @@ def _group_report(rows: list[_Row], publication_licence: str | None) -> dict:
             else "missing"
         )
         provenance[key] = [
-            _field_provenance(row, key, row is winner)
+            _field_provenance(row, key, row is winner, row.key in bound)
             for row in observations
             if row.locators.get(key, key) in row.record.fields
         ]
@@ -285,26 +480,12 @@ def _group_report(rows: list[_Row], publication_licence: str | None) -> dict:
     else:
         identity_status = "ambiguous"
 
-    blockers = []
-    if identity_status != "verified_exact_variant":
-        blockers.append({"code": "identity_not_verified", "field": "identity"})
     category = values["category"]
-    required = ("category", "brand", "model", "region_code")
-    if category:
-        required += tuple(get_category_schema(category).required_keys())
-    for key in required:
-        if states.get(key) != "present":
-            blockers.append({"code": "required_field_not_present", "field": key})
-    for key in sorted(winners):
-        if not winners[key].proof(key):
-            blockers.append({"code": "exact_field_evidence_required", "field": key})
-        policy = winners[key].policy
-        if "publish" not in policy.allowed_operations or not policy.upstream_reviewed:
-            blockers.append({"code": "publication_rights_not_cleared", "field": key})
-        licence_token = re.sub(r"[^A-Z0-9]", "", policy.licence.upper())
-        share_alike = "BYSA40" in licence_token or "ATTRIBUTIONSHAREALIKE40" in licence_token
-        if share_alike and publication_licence != "CC-BY-SA-4.0":
-            blockers.append({"code": "share_alike_output_licence_required", "field": key})
+    configuration, eligibility, withheld = _assess_capabilities(
+        rows, verified, bound, values, states, winners, conflicts, identity_status, publication_licence, answers, mandatory_flags,
+    )
+    publication = eligibility["product_detail"]
+    withheld_names = {item["field"] for item in withheld}
 
     anchors = sorted({key for row in rows for key in _anchors(row) if key[0] != "record"})
     issue_set = sorted({(issue["field"], issue["code"]) for row in rows for issue in row.issues})
@@ -312,8 +493,10 @@ def _group_report(rows: list[_Row], publication_licence: str | None) -> dict:
         "candidate_key": _digest(anchors or sorted(_anchors(rows[0]))),
         "identity": {key: values[key] for key in IDENTITY},
         "identity_status": identity_status,
-        "objective_specs": {key: value for key, value in values.items() if key not in IDENTITY},
-        "spec_field_states": {key: state for key, state in states.items() if key not in IDENTITY},
+        "configuration_identity": configuration,
+        "retail_identity_status": identity_status,
+        "objective_specs": {key: value for key, value in values.items() if key not in (*IDENTITY, *CONFIGURATION_LABELS)},
+        "spec_field_states": {key: state for key, state in states.items() if key not in (*IDENTITY, *CONFIGURATION_LABELS)},
         "identity_field_states": {key: states[key] for key in IDENTITY},
         "price": None,
         "price_field_state": "missing",
@@ -326,20 +509,29 @@ def _group_report(rows: list[_Row], publication_licence: str | None) -> dict:
         "additional_records_in_group": len(rows) - 1,
         "issues": [{"field": key, "code": code} for key, code in issue_set],
         "quarantine": conflicts,
-        "publication": {"eligible": not blockers, "blockers": blockers, "output_licence": publication_licence},
+        "specification_completeness": _specification_completeness(category, states, winners, bound),
+        "eligibility": eligibility,
+        "publication": {**publication, "withheld_fields": withheld,
+                        "approved_fields": sorted(winners.keys() - withheld_names) if publication["eligible"] else [],
+                        "output_licence": publication_licence},
     }
 
 
-def dry_run(adapters: Iterable[ProductSourceAdapter], *, publication_licence: str | None = None) -> dict:
+def dry_run(adapters: Iterable[ProductSourceAdapter], *, publication_licence: str | None = None,
+            answers: dict | None = None, mandatory_flags: dict | None = None) -> dict:
     """Review up to ten records without opening a network or database connection."""
-    rows, duplicates, denied, source_ids, fingerprints = [], [], [], set(), set()
+    if ((answers is not None and not isinstance(answers, dict)) or
+            (mandatory_flags is not None and not isinstance(mandatory_flags, dict))):
+        raise ValueError("Recommendation answers and mandatory flags must be objects")
+    answers, mandatory_flags = answers or {}, mandatory_flags or {}
+    rows, duplicates, denied, source_policies, fingerprints = [], [], [], {}, set()
     count = 0
     for adapter in adapters:
         policy = adapter.policy
-        if policy.source_id in source_ids:
+        if policy.source_id in source_policies:
             raise ValueError("Supply one adapter per source ID")
-        source_ids.add(policy.source_id)
-        if not {"inspect", "normalize"} <= policy.allowed_operations:
+        source_policies[policy.source_id] = _permission_report(policy)
+        if not policy.can_normalize():
             denied.append({"source_id": policy.source_id, "code": "normalization_not_permitted"})
             continue
         batch = list(islice(adapter.records(), MAX_RECORDS - count + 1))
@@ -358,15 +550,19 @@ def dry_run(adapters: Iterable[ProductSourceAdapter], *, publication_licence: st
             rows.append(_normalize(policy, record, key))
 
     candidates = sorted(
-        (_group_report(group, publication_licence) for group in _groups(sorted(rows, key=lambda row: row.key))),
+        (_group_report(group, publication_licence, answers, mandatory_flags)
+         for group in _groups(sorted(rows, key=lambda row: row.key))),
         key=lambda candidate: candidate["candidate_key"],
     )
     return {
         "mode": "dry_run",
         "version": REPORT_VERSION,
         "records_inspected": count,
-        "run_key": _digest([REPORT_VERSION, publication_licence, sorted(fingerprints), sorted(duplicates), sorted(item["source_id"] for item in denied)]),
+        "run_key": _digest([REPORT_VERSION, publication_licence, sorted(fingerprints), sorted(duplicates),
+                            source_policies, answers, mandatory_flags]),
         "duplicate_record_keys": sorted(duplicates),
         "denied_sources": sorted(denied, key=lambda item: item["source_id"]),
+        "source_permissions": source_policies,
+        "recommendation_context": {"answers": answers, "mandatory_flags": mandatory_flags},
         "candidates": candidates,
     }

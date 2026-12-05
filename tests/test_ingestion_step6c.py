@@ -142,7 +142,9 @@ class IngestionFoundationTests(TestCase):
             SOURCE_URL, "family.battery", "family", CHECKED,
         )})
         item, = dry_run([Adapter(OEM, [family_only])])["candidates"]
-        self.assertIn({"code": "exact_field_evidence_required", "field": "battery_mah"}, item["publication"]["blockers"])
+        self.assertTrue(item["publication"]["eligible"])
+        self.assertIn({"code": "configuration_field_evidence_required", "field": "battery_mah"},
+                      item["publication"]["withheld_fields"])
 
     def test_duplicate_order_and_reretrieval_replay(self):
         first = record("phone", PHONE, exact=True)
@@ -158,12 +160,13 @@ class IngestionFoundationTests(TestCase):
         self.assertNotEqual(one["run_key"], changed["run_key"])
         self.assertEqual(len(changed["candidates"]), 2)
 
-    def test_unverified_gtin_blocks_publication_even_with_exact_mpn(self):
+    def test_unverified_gtin_is_withheld_when_exact_mpn_is_established(self):
         exact = record("laptop", LAPTOP, exact=True)
         evidence = {field: item for field, item in exact.evidence.items() if field != "gtin"}
         candidate, = dry_run([Adapter(OEM, [replace(exact, evidence=evidence)])])["candidates"]
         self.assertEqual(candidate["identity_status"], "verified_exact_variant")
-        self.assertIn({"code": "exact_field_evidence_required", "field": "gtin"}, candidate["publication"]["blockers"])
+        self.assertTrue(candidate["publication"]["eligible"])
+        self.assertIn({"code": "exact_field_evidence_required", "field": "gtin"}, candidate["publication"]["withheld_fields"])
 
     def test_denied_adapter_is_not_read(self):
         class Denied:

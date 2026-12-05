@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.normalization.ingestion import MAX_RECORDS, dry_run
-from backend.normalization.sources import FieldEvidence, RawProductRecord, SourcePolicy
+from backend.normalization.sources import (
+    ConfigurationReview, FieldEvidence, PermissionDecision, RawProductRecord, RetailListingEvidence, SourcePolicy,
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,9 @@ def _load_manifest(path: Path) -> list[_LocalAdapter]:
         if not isinstance(operations, list):
             raise ValueError("Policy operations must be an array")
         raw_policy["allowed_operations"] = frozenset(operations)
+        raw_policy["permissions"] = {
+            use: PermissionDecision(**decision) for use, decision in raw_policy.get("permissions", {}).items()
+        }
         policy = SourcePolicy(**raw_policy)
         raw_records = source["records"]
         if not isinstance(raw_records, list):
@@ -42,12 +47,25 @@ def _load_manifest(path: Path) -> list[_LocalAdapter]:
         if count > MAX_RECORDS:
             raise ValueError("Too many local records")
         entries = []
-        if {"inspect", "normalize"} <= policy.allowed_operations:
+        if policy.can_normalize():
             for item in raw_records:
                 values = dict(item)
                 values["evidence"] = {
                     name: FieldEvidence(**evidence) for name, evidence in values.get("evidence", {}).items()
                 }
+                if values.get("configuration_review") is not None:
+                    review = dict(values["configuration_review"])
+                    review["evidence"] = FieldEvidence(**review["evidence"])
+                    for name in ("material_fields", "applicable_fields"):
+                        fields = review.get(name, [])
+                        if not isinstance(fields, list):
+                            raise ValueError("Review field lists must be arrays")
+                        review[name] = tuple(fields)
+                    values["configuration_review"] = ConfigurationReview(**review)
+                if values.get("retail_listing") is not None:
+                    listing = dict(values["retail_listing"])
+                    listing["evidence"] = FieldEvidence(**listing["evidence"])
+                    values["retail_listing"] = RetailListingEvidence(**listing)
                 entries.append(RawProductRecord(**values))
         adapters.append(_LocalAdapter(policy, tuple(entries)))
     return adapters
@@ -57,9 +75,15 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="local source-policy and record manifest (JSON)")
     parser.add_argument("--publication-licence", help="license proposed for the published output")
+    parser.add_argument("--recommendation-context", default="{}",
+                        help='optional JSON with questionnaire "answers" and "mandatory_flags"')
     args = parser.parse_args(argv)
     try:
-        report = dry_run(_load_manifest(args.manifest), publication_licence=args.publication_licence)
+        context = json.loads(args.recommendation_context)
+        if not isinstance(context, dict) or not context.keys() <= {"answers", "mandatory_flags"}:
+            raise ValueError("Invalid recommendation context")
+        report = dry_run(_load_manifest(args.manifest), publication_licence=args.publication_licence,
+                         answers=context.get("answers"), mandatory_flags=context.get("mandatory_flags"))
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         print("Invalid local ingestion manifest. Check the record limit, source policy, and evidence format.", file=sys.stderr)
         return 2
