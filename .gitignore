@@ -25,3 +25,4 @@ Thumbs.db
 # Pilot workbook & generated local normalization outputs (keep backend/data/pilot/ open for docs/schemas)
 backend/data/pilot/Book.xlsx
 backend/data/pilot/output/
+backend/data/pilot/multi-source-integration/

@@ -283,6 +283,20 @@ Specification intake leaves catalogue price, rating, review count, and evaluatio
 
 External products need verified specs and at least **50% weighted evidence coverage** for recommendations and relaxed previews. This is a provisional engineering heuristic. It has yet to be empirically calibrated. Coverage measures the active questionnaire weights backed by usable inputs. Schema completeness measures which catalogue fields are present. Missing prices and ratings remain explicit in the catalogue and comparison, and a product with unknown pricing cannot satisfy a budget constraint. The memory backend stays the default.
 
+### Multi-source staging
+
+The ingestion CLI also accepts a fusion plan. It uses revisioned LineageOS YAML, Wikidata entity data, byte ranges for selected GPU records, and individually reviewed TechAPI fields. A plan can name up to ten candidate references, with up to 50 product and component records across the run. A reviewed family link can add family descriptions. Configuration facts require a compatible configuration or checked retail match. A GPU match contributes separate component facts with citations. The GPU subsystem power range is kept at component scope.
+
+Keep plans, caches, and reports under the ignored `backend/data/pilot/multi-source-integration/` directory. A plan uses `candidates` in `source_id:external_record_key` form, optional `base_manifest` and `reference_records` for reviewed local evidence, explicit public `requests`, and optional `family_links` and `indian_family_evidence`. Requests pin GitHub revisions, identify Wikidata entities by QID, and supply explicit byte ranges for GPU rows and their citations.
+
+```powershell
+$pilot = 'backend/data/pilot/multi-source-integration'
+python -B -m backend.normalization.ingestion_cli "$pilot/plan.json" --fusion --capture-cache "$pilot/cache.json"
+python -B -m backend.normalization.ingestion_cli "$pilot/plan.json" --fusion --cache "$pilot/cache.json"
+```
+
+Capture uses allowlisted HTTPS hosts, validates redirect targets before following them, and limits response size, timeout, and retries. GPU responses must honor the requested byte ranges. Replay uses the cache offline, including its original retrieval timestamps. Reports retain field-level lineage, rights and attribution, missing fields, quarantine, and capability decisions. The LineageOS and TechAPI source licences carry separate share-alike obligations. A mixed adapted export requires a licence decision. This staging path has no database writer.
+
 ```powershell
 python -B -m unittest discover -s tests -p test_ingestion_step6c.py -v
 python -B -m unittest discover -s tests -p test_ingestion_step6e.py -v

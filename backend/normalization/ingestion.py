@@ -311,6 +311,8 @@ def _display_blocker(policy: SourcePolicy, publication_licence: str | None) -> s
     if not policy.permits("public_display"):
         return "publication_rights_not_cleared"
     licence = re.sub(r"[^A-Z0-9]", "", policy.licence.upper())
+    if ("BYSA30" in licence or "ATTRIBUTIONSHAREALIKE30" in licence) and publication_licence != "CC-BY-SA-3.0":
+        return "share_alike_output_licence_required"
     if ("BYSA40" in licence or "ATTRIBUTIONSHAREALIKE40" in licence) and publication_licence != "CC-BY-SA-4.0":
         return "share_alike_output_licence_required"
     return None

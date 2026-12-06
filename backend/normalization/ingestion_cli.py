@@ -75,6 +75,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="local source-policy and record manifest (JSON)")
     parser.add_argument("--publication-licence", help="license proposed for the published output")
+    parser.add_argument("--fusion", action="store_true", help="review a bounded multi-source fusion plan")
+    cache_mode = parser.add_mutually_exclusive_group()
+    cache_mode.add_argument("--capture-cache", type=Path, help="retrieve the plan's public inputs into a new cache")
+    cache_mode.add_argument("--cache", type=Path, help="replay a cached fusion run without network access")
     parser.add_argument("--recommendation-context", default="{}",
                         help='optional JSON with questionnaire "answers" and "mandatory_flags"')
     args = parser.parse_args(argv)
@@ -82,8 +86,23 @@ def main(argv=None) -> int:
         context = json.loads(args.recommendation_context)
         if not isinstance(context, dict) or not context.keys() <= {"answers", "mandatory_flags"}:
             raise ValueError("Invalid recommendation context")
-        report = dry_run(_load_manifest(args.manifest), publication_licence=args.publication_licence,
-                         answers=context.get("answers"), mandatory_flags=context.get("mandatory_flags"))
+        if any(value is not None and not isinstance(value, dict) for value in context.values()):
+            raise ValueError("Invalid recommendation context values")
+        if args.fusion:
+            from backend.normalization.fusion import capture_sources, fuse, read_json
+
+            if not (args.cache or args.capture_cache):
+                raise ValueError("Fusion needs a capture or replay cache")
+            plan = read_json(args.manifest)
+            base = _load_manifest(args.manifest.parent / plan["base_manifest"]) if plan.get("base_manifest") else []
+            cache = (read_json(args.cache) if args.cache else
+                     capture_sources(plan["requests"], args.capture_cache))
+            report = fuse(base, cache, plan, publication_licence=args.publication_licence, context=context)
+        else:
+            if args.cache or args.capture_cache:
+                raise ValueError("Public cache options require fusion mode")
+            report = dry_run(_load_manifest(args.manifest), publication_licence=args.publication_licence,
+                             answers=context.get("answers"), mandatory_flags=context.get("mandatory_flags"))
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
         print("Invalid local ingestion manifest. Check the record limit, source policy, and evidence format.", file=sys.stderr)
         return 2
