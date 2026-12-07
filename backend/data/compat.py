@@ -21,6 +21,9 @@ from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
 
 SCHEMA_VERSION_STEP2B = "step2b_v1"
 LEGACY_SCORING_VERSION = "legacy_demo_v1"
+EXTERNAL_CATALOGUE_PREFIX = "ext6k-"
+EXTERNAL_CATALOGUE_METADATA = "external_catalogue"
+EXTERNAL_CATALOGUE_VERSION = "external_catalogue_v1"
 
 # Explicit mapping from canonical Step 2A field keys to legacy catalog/UI keys
 CANONICAL_TO_LEGACY_KEY_MAP: Dict[str, Dict[str, str]] = {

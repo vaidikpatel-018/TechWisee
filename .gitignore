@@ -28,3 +28,4 @@ backend/data/pilot/output/
 backend/data/pilot/multi-source-integration/
 backend/data/pilot/objective-feature-engineering/
 backend/data/pilot/benchmark-integration/
+backend/data/pilot/external-ingestion/

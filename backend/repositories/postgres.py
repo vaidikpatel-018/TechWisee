@@ -18,7 +18,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
-from backend.data.compat import SCHEMA_VERSION_STEP2B, build_legacy_specs_view
+from backend.data.compat import (
+    EXTERNAL_CATALOGUE_METADATA, EXTERNAL_CATALOGUE_PREFIX, EXTERNAL_CATALOGUE_VERSION, SCHEMA_VERSION_STEP2B,
+    build_legacy_specs_view,
+)
 from backend.data.price_radar import RADAR_DISCLOSURE
 from backend.db.eval_policy import assemble_variant_evaluation_payload
 from backend.db.models import (
@@ -47,6 +50,28 @@ _ACTIVE_MATCH_CONFIDENCES = ("spec_matched", "exact_verified")
 _OPEN_QUARANTINE_STATUSES = ("quarantined", "pending_review")
 _OFFER_QUARANTINE_SCOPES = ("offer", "offer_bundle")
 _HISTORY_QUARANTINE_SCOPE = "price_history_series"
+
+
+def _managed_catalogue_visibility():
+    """The controlled writer needs both the existing active flag and recorded approval."""
+    metadata = ProductVariant.migration_meta[EXTERNAL_CATALOGUE_METADATA]
+    source_enabled = select(DataSource.id).where(
+        DataSource.id == ProductVariant.primary_source_id, DataSource.is_active.is_(True),
+    ).correlate(ProductVariant).exists()
+    open_conflict = select(QuarantineRecord.id).where(
+        QuarantineRecord.variant_id == ProductVariant.id,
+        QuarantineRecord.entity_scope.in_(("product_variant", "spec_conflict", "ingestion_row")),
+        QuarantineRecord.status.in_(_OPEN_QUARANTINE_STATUSES),
+    ).correlate(ProductVariant).exists()
+    return or_(~ProductVariant.id.startswith(EXTERNAL_CATALOGUE_PREFIX), and_(
+        ProductVariant.is_active_in_catalog.is_(True), ProductVariant.data_origin == "external",
+        ProductVariant.spec_verification == "verified", metadata["visibility"].as_string() == "approved",
+        metadata["version"].as_string() == EXTERNAL_CATALOGUE_VERSION, source_enabled, ~open_conflict,
+    ))
+
+
+def _public_catalogue_variant():
+    return and_(ProductVariant.is_active_in_catalog.is_(True), _managed_catalogue_visibility())
 
 
 def _decimal_to_number(value: Optional[Decimal]) -> Optional[Union[int, float]]:
@@ -161,6 +186,10 @@ def _serialize_variant_row(
         "evaluations": eval_payload,
         "migration_meta": copy.deepcopy(variant.migration_meta),
     }
+    managed = record["migration_meta"].pop(EXTERNAL_CATALOGUE_METADATA, None)
+    if managed is not None and variant.id.startswith(EXTERNAL_CATALOGUE_PREFIX):
+        record["specification_attribution"] = copy.deepcopy(managed["public_attribution"])
+        record["publication"] = {"eligible": True, "output_licence": managed["output_licence"]}
     if include_legacy_specs:
         record["specs"] = build_legacy_specs_view(record)
     return record
@@ -186,7 +215,7 @@ class PostgreSQLProductRepository:
                     func.bool_or(ProductVariant.is_demo).label("any_demo"),
                     func.min(ProductVariant.schema_version).label("min_schema"),
                     func.max(ProductVariant.schema_version).label("max_schema"),
-                ).where(ProductVariant.is_active_in_catalog.is_(True))
+                ).where(_public_catalogue_variant())
             ).one()
 
             total = int(agg.cnt or 0)
@@ -204,7 +233,7 @@ class PostgreSQLProductRepository:
             src_row = session.execute(
                 select(DataSource.display_name, func.count(ProductVariant.id).label("c"))
                 .join(ProductVariant, ProductVariant.primary_source_id == DataSource.id)
-                .where(ProductVariant.is_active_in_catalog.is_(True))
+                .where(_public_catalogue_variant())
                 .group_by(DataSource.id, DataSource.display_name)
                 .order_by(func.count(ProductVariant.id).desc(), DataSource.id.asc())
                 .limit(1)
@@ -255,7 +284,7 @@ class PostgreSQLProductRepository:
                 .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
                 .where(
                     ProductVariant.id == pid,
-                    ProductVariant.is_active_in_catalog.is_(True),
+                    _public_catalogue_variant(),
                 )
             ).first()
             if row is None:
@@ -280,7 +309,7 @@ class PostgreSQLProductRepository:
                 .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
                 .where(
                     ProductVariant.id.in_(cleaned),
-                    ProductVariant.is_active_in_catalog.is_(True),
+                    _public_catalogue_variant(),
                 )
             ).all()
             by_id = {
@@ -311,7 +340,7 @@ class PostgreSQLProductRepository:
             .join(Brand, ProductVariant.brand_id == Brand.id)
             .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
             .where(
-                ProductVariant.is_active_in_catalog.is_(True),
+                _public_catalogue_variant(),
                 ProductVariant.category_id == cat,
             )
         )
@@ -358,7 +387,7 @@ class PostgreSQLProductRepository:
             select(ProductVariant, Brand.canonical_name, DataSource.display_name)
             .join(Brand, ProductVariant.brand_id == Brand.id)
             .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
-            .where(ProductVariant.is_active_in_catalog.is_(True))
+            .where(_public_catalogue_variant())
         )
         if cats is not None:
             stmt = stmt.where(ProductVariant.category_id.in_(cats))
@@ -396,7 +425,7 @@ class PostgreSQLProductRepository:
         brand_low = validate_optional_string_filter(brand, "brand")
 
         stmt = select(func.count(ProductVariant.id)).where(
-            ProductVariant.is_active_in_catalog.is_(True)
+            _public_catalogue_variant()
         )
         if cat is not None:
             stmt = stmt.where(ProductVariant.category_id == cat)
@@ -416,7 +445,7 @@ class PostgreSQLProductRepository:
     def get_category_counts(self) -> Dict[str, int]:
         stmt = (
             select(ProductVariant.category_id, func.count(ProductVariant.id))
-            .where(ProductVariant.is_active_in_catalog.is_(True))
+            .where(_public_catalogue_variant())
             .group_by(ProductVariant.category_id)
             .order_by(ProductVariant.category_id.asc())
         )
@@ -430,7 +459,7 @@ class PostgreSQLProductRepository:
             select(distinct(name))
             .join(ProductVariant, ProductVariant.brand_id == Brand.id)
             .where(
-                ProductVariant.is_active_in_catalog.is_(True),
+                _public_catalogue_variant(),
                 ProductVariant.category_id == cat,
             )
             .order_by(name.asc())
@@ -599,7 +628,7 @@ class PostgreSQLOfferRepository:
         return and_(
             RetailerOffer.is_archived.is_(False),
             RetailerOffer.is_quarantined.is_(False),
-            ProductVariant.is_active_in_catalog.is_(True),
+            _public_catalogue_variant(),
             or_(
                 RetailerOffer.is_demo.is_(True),
                 RetailerOffer.variant_match_confidence.in_(_ACTIVE_MATCH_CONFIDENCES),

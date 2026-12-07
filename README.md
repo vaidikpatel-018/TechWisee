@@ -299,6 +299,8 @@ Step 6I adds objective questionnaire utility for external laptops and phones, wi
 
 Step 6J stages a bounded sample of Blender Open Data and MLCommons Mobile Inference results. Replay the saved sample against the ten existing candidates with `python -B tests/audit_step6j.py`. [Benchmark sources, matching decisions and coverage](docs/step-6j-benchmark-pilot.md)
 
+Step 6K previews reviewed external catalogue records with `python -B -m backend.normalization.external_ingestion_cli`. A write requires a separate staging or activation flag and an explicit target database. The mapping preview reads the existing manifest and cache without opening a database connection. [Persistence contract, command and pilot readiness](docs/step-6k-external-ingestion.md)
+
 ```powershell
 python -B -m unittest discover -s tests -p test_ingestion_step6c.py -v
 python -B -m unittest discover -s tests -p test_ingestion_step6e.py -v
