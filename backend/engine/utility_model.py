@@ -23,8 +23,18 @@ from typing import Any, Dict, List, Optional, Tuple
 from backend.categories.registry import CATEGORIES
 from backend.data.compat import get_field_state, get_spec_or_eval
 from backend.engine.constraints import evaluate_capability, evaluate_numeric_spec
+from backend.engine.objective_features import (
+    OBJECTIVE_CATEGORIES, body_volume_cm3, dedicated_vram, native_resolution, objective_spec, pixel_density,
+)
 
 ALGORITHM_VERSION = "step2c_weighted_utility_v2"
+OBJECTIVE_ALGORITHM_VERSION = "step6i_objective_utility_v1"
+LAPTOP_DEALBREAKERS = {
+    "lightweight": "lightweight_fit",
+    "oled_or_color": "oled_or_color_fit",
+    "quiet": "quiet_fit",
+    "upgradeable": "upgradeable_fit",
+}
 
 
 @dataclass(frozen=True)
@@ -82,7 +92,9 @@ def _clamp01(x: float) -> float:
     return max(0.0, min(1.0, float(x)))
 
 
-def compute_dynamic_weights(category_id: str, answers: Optional[Dict[str, Any]] = None) -> Dict[str, float]:
+def compute_dynamic_weights(
+    category_id: str, answers: Optional[Dict[str, Any]] = None, *, objective: bool = False,
+) -> Dict[str, float]:
     """
     Build normalized non-negative preference weights across relevant attributes for `category_id`.
 
@@ -220,11 +232,58 @@ def compute_dynamic_weights(category_id: str, answers: Optional[Dict[str, Any]] 
         elif usage == "portable":
             weights["battery_hours"] = 0.14
 
+    if objective and category_id in OBJECTIVE_CATEGORIES:
+        _allocate_objective_weights(weights, category_id, ans)
     clean = {k: max(0.0, float(v)) for k, v in weights.items() if float(v) > 0.0}
     total = sum(clean.values())
     if total <= 0.0:
         return {}
     return {k: v / total for k, v in clean.items()}
+
+
+def _transfer_weight(weights, feature, shares):
+    original = weights.get(feature, 0.0)
+    for target, fraction in shares.items():
+        weights[target] = weights.get(target, 0.0) + original * fraction
+    weights[feature] = original * (1 - sum(shares.values()))
+
+
+def _allocate_objective_weights(weights, category, answers):
+    """Allocate across distinct requirements before examining any candidate."""
+    usage = str(answers.get("usage") or "")
+    if category == "laptops":
+        deals = answers.get("dealbreakers")
+        selected = [feature for option, feature in LAPTOP_DEALBREAKERS.items()
+                    if isinstance(deals, list) and option in deals]
+        refinement_weight = weights.pop("dealbreaker_fit", 0.0)
+        for feature in selected:
+            weights[feature] = refinement_weight / len(selected)
+        mass_feature = "lightweight_fit" if "lightweight_fit" in selected else "weight_kg"
+        _transfer_weight(weights, "portability_score", {mass_feature: 0.50, "body_volume_cm3": 0.20})
+        if usage in {"programming", "college", "office", "business", "general"}:
+            _transfer_weight(weights, "cpu_score", {"ram_gb": 0.25, "storage_gb": 0.10})
+        if usage in {"gaming", "creative"} or answers.get("graphics") == "heavy":
+            _transfer_weight(weights, "gpu_score", {"gpu_vram_gb": 0.25})
+        if usage == "gaming":
+            display = {"refresh_hz": 0.40, "pixel_density_ppi": 0.10}
+        elif usage == "creative" or answers.get("priority") == "display":
+            display = {"native_megapixels": 0.45, "refresh_hz": 0.05}
+        else:
+            display = {"pixel_density_ppi": 0.45, "refresh_hz": 0.10}
+    else:
+        if usage in {"gaming", "everyday", ""}:
+            _transfer_weight(weights, "perf_score", {"ram_gb": 0.30, "storage_gb": 0.10})
+        if usage == "gaming":
+            display = {"refresh_hz": 0.45, "pixel_density_ppi": 0.10}
+        elif answers.get("display_pref") == "large":
+            display = {"native_megapixels": 0.35, "refresh_hz": 0.25}
+        elif answers.get("display_pref") == "compact":
+            display = {"pixel_density_ppi": 0.20, "weight_g": 0.20, "body_volume_cm3": 0.10}
+        else:
+            display = {"pixel_density_ppi": 0.25, "refresh_hz": 0.20}
+            if usage in {"everyday", ""}:
+                display.update(weight_g=0.10, body_volume_cm3=0.05)
+    _transfer_weight(weights, "display_score", display)
 
 
 def _is_heavy_ram_workload(category_id: str, answers: Dict[str, Any]) -> bool:
@@ -352,6 +411,8 @@ def compute_feature_utility(
     product: Dict[str, Any],
     category_id: str,
     answers: Dict[str, Any],
+    *,
+    objective: bool = False,
 ) -> Tuple[str, Optional[float]]:
     """
     Evaluate domain utility u in [0, 1] and evidence status for one weighted feature.
@@ -362,6 +423,10 @@ def compute_feature_utility(
     - `'unknown_missing'` (missing/invalid/unconfirmed -> excluded from known numerator & denominator)
     - `'not_applicable'`
     """
+    if objective and category_id in OBJECTIVE_CATEGORIES:
+        objective_result = _objective_feature_utility(feat_key, product, category_id, answers)
+        if objective_result is not None:
+            return objective_result
     if feat_key.endswith("_fit"):
         return _evaluate_special_fit_feature(feat_key, product, category_id, answers)
 
@@ -482,6 +547,55 @@ def compute_feature_utility(
     return "present", _piecewise_linear(val, [(0.0, 0.0), (50.0, 0.55), (100.0, 0.88), (200.0, 1.00)])
 
 
+def _objective_feature_utility(feature, product, category, answers):
+    laptop = category == "laptops"
+    if feature in ("ram_gb", "storage_gb", "refresh_hz", "software_years", "target_screen_fit"):
+        field = "display_size_in" if feature == "target_screen_fit" else feature
+        value = objective_spec(product, field)
+        if value is None:
+            return "unknown_missing", None
+        explicit = str(answers.get("ram" if field == "ram_gb" else "storage", ""))
+        targets = {"8", "16", "32", "64"} if field == "ram_gb" and laptop else (
+            {"256", "512", "1024", "2048"} if field == "storage_gb" and laptop else
+            {"128", "256", "512", "1024"} if field == "storage_gb" else set())
+        if explicit in targets:
+            target = int(explicit)
+            if field == "storage_gb":
+                target = {1024: 1000, 2048: 2000}.get(target, target)
+            return "present", min(1.0, value / target)
+        return None  # Reuse the workload curves and screen-size bands.
+    if feature == "pixel_density_ppi":
+        value = pixel_density(product)
+        anchors = [(100, .25), (140, .65), (200, .9), (240, 1)] if laptop else [
+            (250, .25), (330, .65), (420, .9), (500, 1)]
+    elif feature == "native_megapixels":
+        resolution = native_resolution(product)
+        value = math.prod(resolution) / 1_000_000 if resolution else None
+        anchors = [(1, .20), (2, .60), (4, .90), (8.3, 1)] if laptop else [
+            (1, .20), (2.5, .70), (3.5, .92), (4.6, 1)]
+    elif feature == "body_volume_cm3":
+        value = body_volume_cm3(product)
+        anchors = [(800, 1), (1500, .70), (2400, .30), (3200, 0)] if laptop else [
+            (75, 1), (95, .75), (125, .40), (160, 0)]
+    elif feature in ("weight_kg", "weight_g", "lightweight_fit"):
+        value = objective_spec(product, "weight_kg" if laptop else "weight_g")
+        anchors = [(1.5, 1), (2.5, 0)] if feature == "lightweight_fit" else (
+            [(1.1, 1), (1.5, .8), (2, .45), (3, 0)] if laptop else [(150, 1), (180, .8), (220, .4), (270, 0)])
+    elif feature == "gpu_vram_gb":
+        value = dedicated_vram(product)
+        anchors = [(2, .15), (4, .40), (8, .75), (12, .95), (16, 1)]
+    elif feature in ("oled_or_color_fit", "quiet_fit", "upgradeable_fit"):
+        capability = {"oled_or_color_fit": "is_oled_or_wide_gamut", "quiet_fit": "is_quiet",
+                      "upgradeable_fit": "is_upgradeable"}[feature]
+        state = evaluate_capability(product, capability)
+        if state == "unknown":
+            return "unknown_missing", None
+        return ("present", 1.0) if state == "confirmed_true" else ("known_unsupported", 0.0)
+    else:
+        return None
+    return ("present", _piecewise_linear(value, anchors)) if value is not None else ("unknown_missing", None)
+
+
 def score_candidate(
     product: Dict[str, Any],
     category_id: str,
@@ -490,6 +604,8 @@ def score_candidate(
     preferred_brands: set[str],
     budget_tradeoff: Dict[str, Any],
     config: UtilityScoringConfig = DEFAULT_SCORING_CONFIG,
+    *,
+    objective: bool = False,
 ) -> Dict[str, Any]:
     """
     Compute complete transparent suitability, coverage, contributions, and internal rank score.
@@ -507,7 +623,7 @@ def score_candidate(
     for feat_key, w in weights.items():
         if w <= 0.0:
             continue
-        status, util = compute_feature_utility(feat_key, product, category_id, answers)
+        status, util = compute_feature_utility(feat_key, product, category_id, answers, objective=objective)
         if status == "not_applicable":
             # Irrelevant feature skipped completely without distorting denominator
             continue
@@ -571,9 +687,10 @@ def score_candidate(
     contributions.sort(key=lambda item: item["weighted_contribution"], reverse=True)
 
     return {
-        "algorithm_version": config.algorithm_version,
+        "algorithm_version": OBJECTIVE_ALGORITHM_VERSION if objective else config.algorithm_version,
         "known_suitability": round(known_suitability, 4),
         "evidence_coverage": round(evidence_coverage, 4),
+        "evidence_coverage_unrounded": evidence_coverage,
         "coverage_adjusted_utility": round(coverage_adjusted, 4),
         "suitability_score": round(coverage_adjusted * 100.0, 2),
         "internal_rank_score": round(internal_score, 2),

@@ -14,7 +14,9 @@ import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from backend.categories.registry import CATEGORIES
-from backend.data.compat import get_field_state, get_spec_or_eval
+from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
+from backend.data.compat import LEGACY_TO_CANONICAL_KEY_MAP, get_field_state, get_spec_or_eval, is_external_product
+from backend.engine.objective_features import objective_spec, panel_is_oled
 from backend.utils import format_inr
 
 
@@ -27,6 +29,15 @@ def evaluate_capability(product: Dict[str, Any], cap_key: str) -> str:
     """
     state = get_field_state(product, cap_key)
     caps = product.get("capabilities") or {}
+    if is_external_product(product):
+        if state in ("invalid", "not_applicable"):
+            return "unknown"
+        if product.get("field_provenance") is not None:
+            caps = {}  # get_spec_or_eval checks the selected configuration observation.
+        if (cap_key == "is_oled_or_wide_gamut" and product.get("category") == "laptops"
+                and panel_is_oled(product)):
+            explicit = caps.get(cap_key, get_spec_or_eval(product, cap_key)) if state == "present" else None
+            return "unknown" if explicit is False else "confirmed_true"
 
     if cap_key in caps:
         val = caps[cap_key]
@@ -54,13 +65,22 @@ def evaluate_numeric_spec(product: Dict[str, Any], key: str) -> Tuple[str, Optio
     if state in ("missing", "invalid", "not_applicable"):
         return state, None
 
+    category = product.get("category")
+    schema = EXTERNAL_CATEGORY_SPEC_SCHEMAS.get(category)
+    if schema and is_external_product(product):
+        canonical_key = LEGACY_TO_CANONICAL_KEY_MAP.get(category, {}).get(key, key)
+        definition = schema.field_map().get(canonical_key)
+        if definition and definition.data_type in ("float", "int"):
+            value = objective_spec(product, canonical_key)
+            return ("present", value) if value is not None else ("invalid", None)
+
     raw = get_spec_or_eval(product, key)
     if raw is None or isinstance(raw, bool):
         return ("missing" if raw is None else "invalid"), None
 
     try:
         val = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "invalid", None
 
     if math.isnan(val) or math.isinf(val):
@@ -85,15 +105,18 @@ def _make_min_numeric_constraint(
     threshold: float,
     unit: str,
     friendly_name: str,
+    *,
+    external_threshold: float | None = None,
 ) -> Dict[str, Any]:
     def eval_fn(product: Dict[str, Any], price_info: Dict[str, Any]) -> Tuple[str, Optional[str]]:
         _ = price_info
+        minimum = external_threshold if external_threshold is not None and is_external_product(product) else threshold
         state, val = evaluate_numeric_spec(product, field)
         if state != "present" or val is None:
-            return "unknown", f"{friendly_name} specification is {state} (cannot confirm >= {threshold:g}{unit})"
-        if val >= threshold:
+            return "unknown", f"{friendly_name} specification is {state} (cannot confirm >= {minimum:g}{unit})"
+        if val >= minimum:
             return "pass", None
-        return "fail", f"Has {val:g}{unit} (needs {threshold:g}{unit}+)"
+        return "fail", f"Has {val:g}{unit} (needs {minimum:g}{unit}+)"
 
     return {
         "question_id": question_id,
@@ -257,6 +280,7 @@ def extract_constraints(
                 "storage", "storage_gb", f"Minimum {min_st} GB SSD",
                 f"Allow smaller SSDs under {min_st} GB",
                 min_st, " GB", "Storage",
+                external_threshold={1024: 1000, 2048: 2000}.get(min_st),
             ))
         if mandatory_flags.get("battery_need", False) and answers.get("battery_need") in ("critical", "moderate"):
             min_bat = 10.0 if answers["battery_need"] == "critical" else 7.0
@@ -298,6 +322,7 @@ def extract_constraints(
                 "storage", "storage_gb", f"Storage >= {min_st} GB",
                 f"Allow storage under {min_st} GB",
                 min_st, " GB", "Storage",
+                external_threshold={1024: 1000}.get(min_st),
             ))
         if mandatory_flags.get("display_pref", False) and answers.get("display_pref"):
             opt = _find_option(q_map.get("display_pref"), answers["display_pref"])

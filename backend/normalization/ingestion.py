@@ -210,7 +210,7 @@ def _normalize(policy: SourcePolicy, record: RawProductRecord, key: str) -> _Row
         states[name] = "present" if value is not None else ("missing" if _missing(raw) else "invalid")
 
     if values["category"]:
-        schema = get_category_schema(values["category"])
+        schema = get_category_schema(values["category"], external=True)
         review = record.configuration_review
         if review and not set(review.material_fields + review.applicable_fields) <= schema.field_map().keys():
             raise ValueError("Configuration review must reference objective category fields")
@@ -226,6 +226,8 @@ def _normalize(policy: SourcePolicy, record: RawProductRecord, key: str) -> _Row
                     locators[name] = "resolution_label"
                 elif _spec_value(field, raw) != int(dimensions[index]):
                     issues.append({"field": name, "code": "resolution_dimensions_disagree"})
+                    values[name], states[name] = None, "invalid"
+                    continue
             value = _spec_value(field, raw) if not _missing(raw) else None
             state = schema.classify_value(name, value, parse_failed=value is None and not _missing(raw))
             values[name] = value if state == "present" else None
@@ -319,7 +321,7 @@ def _display_blocker(policy: SourcePolicy, publication_licence: str | None) -> s
 
 
 def _specification_completeness(category: str | None, states: dict, winners: dict, bound: set[str]) -> dict:
-    required = get_category_schema(category).required_keys() if category else []
+    required = get_category_schema(category, external=True).required_keys() if category else []
     return {
         "schema_required_total": len(required),
         "schema_required_present": sum(states.get(field) == "present" for field in required),

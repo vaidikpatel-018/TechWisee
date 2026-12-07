@@ -217,7 +217,7 @@ def _coverage(category, specs, context):
 
 
 def _counts(category, specs):
-    schema = get_category_schema(category)
+    schema = get_category_schema(category, external=True)
     required = schema.required_keys()
     return {
         "required_present": sum(specs.get(field) is not None for field in required),
@@ -265,7 +265,7 @@ def _candidate(anchor, staged, links, publication_licence, context):
     args = (publication_licence, context.get("answers") or {}, context.get("mandatory_flags") or {})
     baseline = _group_report([anchor], *args)
     record = _group_report(exact, *args)
-    schema_fields = set(get_category_schema(category).field_map())
+    schema_fields = set(get_category_schema(category, external=True).field_map())
     base_specs, verified_specs = baseline["objective_specs"], record["objective_specs"]
     family_fields = schema_fields - FAMILY_ONLY
     family_values, family_provenance, family_conflicts = _resolve(family_fields, family)
@@ -317,9 +317,14 @@ def _candidate(anchor, staged, links, publication_licence, context):
         "completeness_scope": "configuration" if is_verified else "staged_family",
         "new_specification_fields": new_fields,
         "new_specification_fields_by_source": contributions,
-        "initial_recommendation_evidence": _coverage(category, base_specs, context),
-        "enriched_recommendation_evidence": _coverage(category, viewed_specs, context),
-        "recommendation_assessment_scope": "staging_only",
+        "initial_recommendation_evidence": (
+            (baseline["eligibility"]["personalized_recommendations"]["configuration_evidence_assessment"]
+             or _coverage(category, {}, context))
+            if is_verified else _coverage(category, base_specs, context)),
+        "enriched_recommendation_evidence": (
+            record["eligibility"]["personalized_recommendations"]["configuration_evidence_assessment"]
+            if is_verified else _coverage(category, viewed_specs, context)),
+        "recommendation_assessment_scope": "configuration" if is_verified else "staged_family",
         "family_reference": {
             "identity": family_identity,
             "identity_provenance": family_identity_provenance,

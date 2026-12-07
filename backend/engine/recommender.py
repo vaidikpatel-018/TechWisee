@@ -16,9 +16,11 @@ adjustment, and grounded human-friendly explanations:
    approval before returning violated alternatives.
 """
 
+import math
 from typing import Any, Dict, List, Optional
 
 from backend.categories.registry import CATEGORIES
+from backend.data.compat import is_external_product
 from backend.engine.budget_policy import (
     compute_budget_tradeoff_adjustment,
     resolve_budget_target,
@@ -26,10 +28,12 @@ from backend.engine.budget_policy import (
 )
 from backend.engine.constraints import evaluate_constraints, extract_constraints
 from backend.engine.explanations import build_product_explanation
+from backend.engine.objective_features import OBJECTIVE_CATEGORIES
 from backend.engine.profiler import build_tech_profile
 from backend.engine.utility_model import (
     ALGORITHM_VERSION,
     DEFAULT_SCORING_CONFIG,
+    OBJECTIVE_ALGORITHM_VERSION,
     compute_dynamic_weights,
     score_candidate,
 )
@@ -44,29 +48,41 @@ from backend.repositories import (
 MIN_EXTERNAL_EVIDENCE_COVERAGE = 0.5
 
 
-def _is_external(product: Dict[str, Any]) -> bool:
-    return product.get("is_demo") is False or product.get("data_origin") == "external"
-
-
 def _has_external_evidence_coverage(scoring: Dict[str, Any]) -> bool:
-    return scoring["evidence_coverage"] >= MIN_EXTERNAL_EVIDENCE_COVERAGE
+    coverage = scoring["evidence_coverage_unrounded"]
+    return coverage >= MIN_EXTERNAL_EVIDENCE_COVERAGE or math.isclose(
+        coverage, MIN_EXTERNAL_EVIDENCE_COVERAGE, rel_tol=0.0, abs_tol=1e-12,
+    )
 
 
 def assess_specification_recommendation(product: dict, answers: dict, mandatory_flags: dict) -> dict:
     """Assess a staged specification projection without prices, offers or repositories."""
     category = product["category"]
-    scoring = score_candidate(product, category, answers, compute_dynamic_weights(category, answers), set(), {})
+    objective = is_external_product(product) and category in OBJECTIVE_CATEGORIES
+    weights = compute_dynamic_weights(category, answers, objective=objective)
+    scoring = score_candidate(product, category, answers, weights, set(), {}, objective=objective)
+    enough_evidence = _has_external_evidence_coverage(scoring)
     blockers = []
-    if not _has_external_evidence_coverage(scoring):
+    if not enough_evidence:
         blockers.append({"code": "insufficient_weighted_evidence", "field": "specifications"})
     budget = resolve_budget_target(category, answers, mandatory_flags)
+    constraints = []
     for constraint in extract_constraints(category, answers, mandatory_flags, budget):
         status, message = constraint["eval_fn"](product, {"has_price": False, "effective_price": None})
+        constraints.append({"question_id": constraint["question_id"], "field": constraint["field"],
+                            "label": constraint["label"],
+                            "status": status, "reason": message})
         if status != "pass":
             blockers.append({"code": "requirement_unknown" if status == "unknown" else "requirement_failed",
                              "field": constraint["question_id"], "reason": message})
     return {"evidence_coverage": scoring["evidence_coverage"],
             "minimum_evidence_coverage": MIN_EXTERNAL_EVIDENCE_COVERAGE,
+            "evidence_eligible": enough_evidence,
+            "constraints_satisfied": all(item["status"] == "pass" for item in constraints),
+            "constraints": constraints,
+            "known_suitability": scoring["known_suitability"],
+            "suitability_score": scoring["suitability_score"],
+            "feature_contributions": scoring["feature_contributions"],
             "missing_weighted_features": scoring["missing_features"], "blockers": blockers}
 
 
@@ -110,6 +126,21 @@ def recommend_products(
         else repos.products.list_by_category(category_id)
     )
     weights = compute_dynamic_weights(category_id, answers)
+    uses_objective_weights = category_id in OBJECTIVE_CATEGORIES and any(map(is_external_product, products))
+    objective_weights = compute_dynamic_weights(category_id, answers, objective=True) if uses_objective_weights else {}
+    methodology = {
+        "algorithm_version": ALGORITHM_VERSION,
+        "engine": "TechWisee Weighted Utility Engine (Capability Filtering + Domain Utility Curves + Evidence Coverage)",
+        "is_trained_ml": False,
+        "budget_policy_version": budget_info["policy_version"],
+        "active_weights": {k: round(v, 3) for k, v in weights.items()},
+    }
+    if uses_objective_weights:
+        external_weights = {k: round(v, 3) for k, v in objective_weights.items()}
+        if all(map(is_external_product, products)):
+            methodology.update(algorithm_version=OBJECTIVE_ALGORITHM_VERSION, active_weights=external_weights)
+        else:
+            methodology["external_active_weights"] = external_weights
 
     if not products:
         return {
@@ -131,13 +162,7 @@ def recommend_products(
                 "budget_excluded_near_match_count": 0,
                 "requires_explicit_approval": True,
             },
-            "methodology": {
-                "algorithm_version": ALGORITHM_VERSION,
-                "engine": "TechWisee Weighted Utility Engine (Capability Filtering + Domain Utility Curves + Evidence Coverage)",
-                "is_trained_ml": False,
-                "budget_policy_version": budget_info["policy_version"],
-                "active_weights": {k: round(v, 3) for k, v in weights.items()},
-            },
+            "methodology": methodology,
         }
 
     # Batch-fetch active offers once to prevent N+1 OfferRepository lookups
@@ -159,9 +184,11 @@ def recommend_products(
     prioritize_value = answers.get("priority") == "value"
 
     def score_for_recommendation(product):
-        external = _is_external(product)
-        if external and product.get("spec_verification") != "verified":
+        external = is_external_product(product)
+        publication = product.get("publication") or {}
+        if external and (product.get("spec_verification") != "verified" or publication.get("eligible") is False):
             return None
+        objective = external and uses_objective_weights
         tradeoff = compute_budget_tradeoff_adjustment(
             effective_price=price_map[product["id"]].get("effective_price"),
             target_price=budget_info.get("target_price"),
@@ -173,10 +200,11 @@ def recommend_products(
             product=product,
             category_id=category_id,
             answers=answers,
-            weights=weights,
+            weights=objective_weights if objective else weights,
             preferred_brands=preferred_brands,
             budget_tradeoff=tradeoff,
             config=DEFAULT_SCORING_CONFIG,
+            objective=objective,
         )
         if external and not _has_external_evidence_coverage(scoring):
             return None
@@ -204,7 +232,7 @@ def recommend_products(
 
         near_matches = sorted(
             (item for item in eval_result["near_matches"]
-             if not _is_external(item["product"]) or score_for_recommendation(item["product"]) is not None),
+             if not is_external_product(item["product"]) or score_for_recommendation(item["product"]) is not None),
             key=lambda item: (
                 item["gap_count"],
                 abs(
@@ -258,13 +286,7 @@ def recommend_products(
                 "budget_excluded_near_match_count": budget_excluded_count,
                 "requires_explicit_approval": True,
             },
-            "methodology": {
-                "algorithm_version": ALGORITHM_VERSION,
-                "engine": "TechWisee Weighted Utility Engine (Capability Filtering + Domain Utility Curves + Evidence Coverage)",
-                "is_trained_ml": False,
-                "budget_policy_version": budget_info["policy_version"],
-                "active_weights": {k: round(v, 3) for k, v in weights.items()},
-            },
+            "methodology": methodology,
         }
 
     scored_items: List[tuple[float, float, Dict[str, Any]]] = []
@@ -335,11 +357,5 @@ def recommend_products(
             "budget_excluded_near_match_count": 0,
             "requires_explicit_approval": False,
         },
-        "methodology": {
-            "algorithm_version": ALGORITHM_VERSION,
-            "engine": "TechWisee Weighted Utility Engine (Capability Filtering + Domain Utility Curves + Evidence Coverage)",
-            "is_trained_ml": False,
-            "budget_policy_version": budget_info["policy_version"],
-            "active_weights": {k: round(v, 3) for k, v in weights.items()},
-        },
+        "methodology": methodology,
     }

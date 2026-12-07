@@ -3,14 +3,20 @@
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
 from sqlalchemy.engine import URL
 
+from backend.db.config import load_dotenv_file
 import postgres_test_safety as safety
+import run_offline
 import test_postgres_integration_step4b as step4b
 import test_postgres_integration_step4c as step4c
+import test_postgres_parity_step5a as step5a
 
 
 def _url(role=safety.MIGRATOR, **overrides):
@@ -43,10 +49,69 @@ class PostgresTestSafetyTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def test_unset_test_url_skips_without_a_connection_attempt(self):
-        with patch.object(safety, "load_test_database_url", return_value=None), patch.object(safety, "create_engine") as engine:
+        with (
+            patch.dict(sys._xoptions, {safety.POSTGRES_TEST_MODE: "live"}),
+            patch.object(safety, "load_test_database_url", return_value=None),
+            patch.object(safety, "create_engine") as engine,
+        ):
             with self.assertRaises(unittest.SkipTest):
                 safety.load_verified_test_database()
         engine.assert_not_called()
+
+    def test_dotenv_cannot_activate_any_live_fixture(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, clear=True), patch.dict(sys._xoptions, clear=True):
+            dotenv = Path(tmp) / ".env"
+            dotenv.write_text(
+                f"TECHWISEE_TEST_DATABASE_URL={_url().render_as_string(hide_password=False)}\n"
+                "TECHWISEE_POSTGRES_TESTS=live\n",
+                encoding="utf-8",
+            )
+            load_dotenv_file(dotenv)
+            self.assertIn("TECHWISEE_TEST_DATABASE_URL", os.environ)
+            with (
+                patch.object(safety, "load_test_database_url") as load,
+                patch.object(safety, "_probe") as probe,
+            ):
+                for suite in (step4b.Step4BPostgresIntegrationTests, step4c.Step4CDemoMigrationIntegrationTests,
+                              step5a.PostgresParityStep5ATests):
+                    with self.subTest(suite=suite.__name__), self.assertRaisesRegex(unittest.SkipTest, "-X"):
+                        suite.setUpClass()
+            load.assert_not_called()
+            probe.assert_not_called()
+
+    def test_deliberate_opt_in_runs_existing_preflight(self):
+        with (
+            patch.dict(sys._xoptions, {safety.POSTGRES_TEST_MODE: "live"}),
+            patch.object(safety, "load_test_database_url", return_value=_url(database="techwisee")),
+            patch.object(safety, "_probe") as probe,
+            self.assertRaisesRegex(safety.UnsafeTestDatabaseError, "exact database name"),
+        ):
+            safety.load_verified_test_database()
+        probe.assert_not_called()
+
+    def test_explicit_offline_runner_overrides_live_flag_and_blocks_driver(self):
+        import psycopg
+
+        def inspect_discovery(*args, **kwargs):
+            self.assertEqual(os.environ["TECHWISEE_STORAGE_BACKEND"], "memory")
+            self.assertEqual(os.environ["TECHWISEE_TEST_DATABASE_URL"], "")
+            with self.assertRaises(unittest.SkipTest):
+                safety.load_verified_test_database()
+            for connect in (psycopg.connect, psycopg.Connection.connect, psycopg.AsyncConnection.connect):
+                with self.subTest(connect=connect), self.assertRaisesRegex(AssertionError, "Offline tests cannot"):
+                    connect()
+            return unittest.TestSuite()
+
+        with (
+            patch.dict(sys._xoptions, {safety.POSTGRES_TEST_MODE: "live"}),
+            patch.dict(os.environ, {"TECHWISEE_STORAGE_BACKEND": "postgres", "TECHWISEE_TEST_DATABASE_URL": "fixture"}),
+            patch.object(unittest.defaultTestLoader, "discover", side_effect=inspect_discovery),
+            patch.object(unittest, "TextTestRunner") as runner,
+        ):
+            runner.return_value.run.return_value.wasSuccessful.return_value = True
+            self.assertEqual(run_offline.main([]), 0)
+            self.assertEqual(sys._xoptions[safety.POSTGRES_TEST_MODE], "live")
+            self.assertEqual(os.environ["TECHWISEE_STORAGE_BACKEND"], "postgres")
 
     def test_exact_database_name_required_even_with_legacy_override(self):
         with patch.dict(os.environ, {"TECHWISEE_ALLOW_TEST_DB_RESET": "1"}), patch.object(safety, "create_engine") as engine:

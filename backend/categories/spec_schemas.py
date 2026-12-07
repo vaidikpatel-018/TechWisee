@@ -12,7 +12,7 @@ first, alongside baseline objective/editorial schemas aligned with `CATEGORIES`
 for the remaining 10 categories.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from backend.categories.registry import CATEGORIES
@@ -92,6 +92,13 @@ EDITORIAL_SCORE_FIELDS: Dict[str, Tuple[str, ...]] = {
     "tablets": ("perf_score", "display_score", "stylus_score", "portability_score"),
     "gaming": ("precision_score", "durability_score", "feature_score"),
 }
+
+
+PHYSICAL_DIMENSIONS = (
+    SpecFieldDef("width_mm", "Body Width", "float", unit="mm", min_val=1, max_val=650),
+    SpecFieldDef("length_mm", "Body Length / Depth", "float", unit="mm", min_val=1, max_val=650),
+    SpecFieldDef("thickness_mm", "Body Thickness", "float", unit="mm", min_val=1, max_val=100),
+)
 
 
 LAPTOP_FIELDS: Tuple[SpecFieldDef, ...] = (
@@ -265,7 +272,19 @@ for _cid in CATEGORIES:
     )
 
 
-def get_category_schema(category_id: str) -> CategorySpecSchema:
+EXTERNAL_CATEGORY_SPEC_SCHEMAS = {
+    category: replace(CATEGORY_SPEC_SCHEMAS[category], objective_fields=(
+        *CATEGORY_SPEC_SCHEMAS[category].objective_fields, *PHYSICAL_DIMENSIONS, *fields,
+    ))
+    for category, fields in {
+        "laptops": (SpecFieldDef("gpu_vram_gb", "Dedicated GPU Memory", "int", unit="GB", min_val=1, max_val=128),),
+        "smartphones": (),
+    }.items()
+}
+
+
+def get_category_schema(category_id: str, *, external: bool = False) -> CategorySpecSchema:
     if category_id not in CATEGORY_SPEC_SCHEMAS:
         raise ValueError(f"Unsupported category schema: {category_id}")
-    return CATEGORY_SPEC_SCHEMAS[category_id]
+    schema = CATEGORY_SPEC_SCHEMAS[category_id]
+    return EXTERNAL_CATEGORY_SPEC_SCHEMAS.get(category_id, schema) if external else schema

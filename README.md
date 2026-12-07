@@ -187,27 +187,25 @@ Step 4C transfers the canonical Python demonstration datasets into PostgreSQL cl
 
 ## Running Tests & Disposable PostgreSQL Integration Tests
 
-1. **Focused offline Step 4C and test safety checks**.
+1. **Offline tests**. The explicit offline runner forces the memory backend for discovery, clears the test URL for that process, and blocks Psycopg connections. Plain unittest discovery also skips live PostgreSQL fixtures without their interpreter opt-in.
    ```bash
-   python -m unittest discover -s tests -p "test_demo_migration_step4c_unit.py" -v
-   python -m unittest discover -s tests -p "test_demo_provenance_rollback.py" -v
-   python -m unittest discover -s tests -p "test_demo_seed_integrity.py" -v
-   python -m unittest discover -s tests -p "test_postgres_test_safety.py" -v
+   python -B tests/run_offline.py -v
+   python -B tests/run_offline.py -p "test_postgres_test_safety.py" -v
    ```
-2. **Full suite with disposable PostgreSQL**. Full discovery includes the Step 4B and Step 4C live integration suites. They skip if `TECHWISEE_TEST_DATABASE_URL` is unset. An invalid or unreachable configured URL fails setup. The URL must use `techwisee_migrator` and an explicit direct PostgreSQL TCP host for the exact database name `techwisee_test`. The legacy `TECHWISEE_ALLOW_TEST_DB_RESET` override has no effect.
+2. **Full suite with disposable PostgreSQL**. Step 4B, Step 4C and Step 5A fixtures require `-X techwisee_postgres_tests=live` and a configured `TECHWISEE_TEST_DATABASE_URL`. An invalid or unreachable configured URL fails setup. The URL must use `techwisee_migrator` and an explicit direct PostgreSQL TCP host for the exact database name `techwisee_test`. The legacy `TECHWISEE_ALLOW_TEST_DB_RESET` override has no effect.
 
    Confirm that the target database is disposable and provision the test database roles before running. Step 4C uses `techwisee_app_ro` and `techwisee_ingest` credentials from the runtime and ingestion settings, so both must specify the same host and port as the test URL. The suite connects those roles to `techwisee_test`, verifies the server, database, and roles before setup can write, and checks identity again on connection checkout. Both suites restore object grants after each schema upgrade. The roles must already exist with test database connection privileges.
 
    ```powershell
    $env:TECHWISEE_TEST_DATABASE_URL = "postgresql+psycopg://techwisee_migrator:CHANGE_ME_MIGRATOR@127.0.0.1:5432/techwisee_test"
-   python -m unittest discover -s tests -v
+   python -B -X techwisee_postgres_tests=live -m unittest discover -s tests -v
    ```
 
    To verify the live suites independently or in either order after approval, run their discovery patterns individually.
 
    ```powershell
-   python -m unittest discover -s tests -p "test_postgres_integration_step4b.py" -v
-   python -m unittest discover -s tests -p "test_postgres_integration_step4c.py" -v
+   python -B -X techwisee_postgres_tests=live -m unittest discover -s tests -p "test_postgres_integration_step4b.py" -v
+   python -B -X techwisee_postgres_tests=live -m unittest discover -s tests -p "test_postgres_integration_step4c.py" -v
    ```
 
    Step 4C includes CLI tests that compare table contents before and after read-only operations, and a memory/PostgreSQL smoke test covering the catalog, recommendations, search, comparison, Price Radar, price timing, and quarantine isolation.
@@ -224,7 +222,7 @@ Step 5A completed comprehensive memory and PostgreSQL parity checks against the 
 
 ```powershell
 $env:TECHWISEE_PARITY_PROFILE = "1"
-python -B -m unittest discover -s tests -p "test_postgres_parity_step5a.py" -v
+python -B -X techwisee_postgres_tests=live -m unittest discover -s tests -p "test_postgres_parity_step5a.py" -v
 ```
 
 Run the parity suite only with the guarded disposable `techwisee_test` database configured. The opt-in profile reports local Flask test-client medians and PostgreSQL query counts. See [PROJECT_STATUS.md](PROJECT_STATUS.md#step-5a-backend-parity-and-ordering) for the Step 5A audit.
@@ -235,7 +233,7 @@ Run the opt-in driver from the repository root after confirming that the configu
 
 ```powershell
 $report = Join-Path $env:TEMP "techwisee-step5b.json"
-python -B tests/benchmark_step5b.py --sizes 126 3000 10000 --samples 7 --warmups 2 --concurrency-size 3000 --output $report
+python -B -X techwisee_postgres_tests=live tests/benchmark_step5b.py --sizes 126 3000 10000 --samples 7 --warmups 2 --concurrency-size 3000 --output $report
 ```
 
 Step 5B completed optimization and scalability verification at 126 demo variants and 3,000 and 10,000 synthetic variants. The synthetic runs span all 12 categories with three offers per variant. The 3,000-variant fixture includes 30 daily observations per offer, and the 10,000-variant fixture uses two per offer to bound the history workload. These fixtures exist only in the benchmark and the guarded test database. The preserved results include per-operation measurements, connection checkouts, response sizes, selected plans, and a bounded 20-request mix at 1, 5, 10, and 20 workers. [Benchmark methodology and findings](docs/benchmarks/step-5b.md) · [Full comparison CSV](docs/benchmarks/step-5b-comparison.csv)
@@ -296,6 +294,8 @@ python -B -m backend.normalization.ingestion_cli "$pilot/plan.json" --fusion --c
 ```
 
 Capture uses allowlisted HTTPS hosts, validates redirect targets before following them, and limits response size, timeout, and retries. GPU responses must honor the requested byte ranges. Replay uses the cache offline, including its original retrieval timestamps. Reports retain field-level lineage, rights and attribution, missing fields, quarantine, and capability decisions. The LineageOS and TechAPI source licences carry separate share-alike obligations. A mixed adapted export requires a licence decision. This staging path has no database writer.
+
+Step 6I adds objective questionnaire utility for external laptops and phones, with separate configuration and family-stage evidence. Run the offline audit with `python -B tests/audit_step6i.py` against the existing integration cache and questionnaire reports. It saves coverage, feature contributions and source citations under the ignored `backend/data/pilot/objective-feature-engineering/` directory. [Objective feature rules and weight allocation](docs/step-6i-objective-features.md)
 
 ```powershell
 python -B -m unittest discover -s tests -p test_ingestion_step6c.py -v

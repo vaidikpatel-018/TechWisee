@@ -19,7 +19,7 @@ Use [README.md](README.md) for setup and [PROJECT_STATUS.md](PROJECT_STATUS.md) 
 
 ## Testing and safety
 
-- Start with targeted `unittest` modules for the affected behavior. Full discovery (`python -m unittest discover -s tests -v`) includes live PostgreSQL tests and requires the same target checks as a direct live-test run.
+- Start with targeted modules via `python -B tests/run_offline.py -p "test_module.py" -v`. Run the complete offline suite with `python -B tests/run_offline.py -v`. Live PostgreSQL fixtures require `-X techwisee_postgres_tests=live` and a separately verified target. Database URLs in `.env` cannot enable live fixtures.
 - Database-mutating tests must exclusively target the verified disposable PostgreSQL database. Before running them, confirm the intended server and database identity via read-only checks, including `current_database()`, for every effective connection used by the tests (including derived role URLs). Use `TECHWISEE_TEST_DATABASE_URL` for the test fixture. A name containing `test` or a reset override is insufficient verification.
 - Never modify, truncate, reseed, roll back, or migrate the development database without explicit approval. Keep runtime, ingestion, and migration roles separate. Use Alembic for schema changes and the seed-specific rollback path for approved demo cleanup.
 - Never expose `.env` credentials or unredacted connection URLs in output, logs, docs, or Git. Use variable names and sanitized examples.

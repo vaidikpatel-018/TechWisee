@@ -2,12 +2,14 @@
 
 from contextlib import closing, contextmanager
 import os
+import sys
 from typing import Callable, Iterator
 from unittest import SkipTest
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Connection, Engine, URL
 
+from run_offline import POSTGRES_TEST_MODE
 from backend.db.config import (
     DatabaseConfigurationError,
     load_ingestion_database_url,
@@ -89,6 +91,8 @@ def _probe(url: URL, role: str) -> tuple:
 
 
 def load_verified_test_database(*, verify_roles: bool = False) -> "VerifiedTestDatabase":
+    if sys._xoptions.get(POSTGRES_TEST_MODE) != "live":
+        raise SkipTest(f"PostgreSQL fixtures require python -X {POSTGRES_TEST_MODE}=live.")
     try:
         admin_url = load_test_database_url()
         if admin_url is None:

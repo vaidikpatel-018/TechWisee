@@ -16,6 +16,8 @@ Maintains a single authoritative canonical catalog source while deriving:
 import copy
 from typing import Any, Dict, Tuple
 
+from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
+
 
 SCHEMA_VERSION_STEP2B = "step2b_v1"
 LEGACY_SCORING_VERSION = "legacy_demo_v1"
@@ -97,23 +99,43 @@ def serialize_product(canonical: Dict[str, Any]) -> Dict[str, Any]:
     return serialized
 
 
+def is_external_product(product: Dict[str, Any]) -> bool:
+    return product.get("is_demo") is False or product.get("data_origin") == "external"
+
+
+def configuration_observation(observation: dict, value: Any) -> bool:
+    return (observation.get("selected") is True
+            and observation.get("scope") in ("configuration", "exact_variant", "family")
+            and observation.get("configuration_evidence") is True
+            and observation.get("bound_to_configuration") is True
+            and observation.get("normalized_value") == value)
+
+
 def get_spec_or_eval(product: Dict[str, Any], key: str, default: Any = None) -> Any:
     """
     Resolve an attribute or evaluation score cleanly from a product dictionary.
-    Prefers `specs` when present (so mutated test copies still work), falling back
-    to canonical `objective_specs` and `evaluations.scores`.
+    Prefer the checked canonical observation for provenance-bearing external items.
+    Other products retain the legacy preference for `specs` with a canonical fallback.
     """
+    obj = product.get("objective_specs") or {}
+    canon_alias = LEGACY_TO_CANONICAL_KEY_MAP.get(product.get("category"), {}).get(key, key)
+    provenance = product.get("field_provenance")
+    if is_external_product(product) and provenance is not None:
+        schema = EXTERNAL_CATEGORY_SPEC_SCHEMAS.get(product.get("category"))
+        if canon_alias in obj or canon_alias in provenance or (schema and canon_alias in schema.field_map()):
+            value = obj.get(canon_alias)
+            if any(configuration_observation(item, value) for item in provenance.get(canon_alias, ())):
+                return value
+            return default
+
     specs = product.get("specs")
     if isinstance(specs, dict) and key in specs:
         return specs[key]
 
-    obj = product.get("objective_specs") or {}
     if key in obj:
         return obj[key]
 
-    cat = product.get("category", "")
-    canon_alias = LEGACY_TO_CANONICAL_KEY_MAP.get(cat, {}).get(key)
-    if canon_alias and canon_alias in obj:
+    if canon_alias in obj:
         return obj[canon_alias]
 
     scores = (product.get("evaluations") or {}).get("scores") or {}
@@ -126,12 +148,14 @@ def get_spec_or_eval(product: Dict[str, Any], key: str, default: Any = None) -> 
 def get_field_state(product: Dict[str, Any], key: str) -> str:
     """Return canonical field state (`present`, `missing`, `not_applicable`, `invalid`)."""
     states = product.get("spec_field_states") or {}
-    if key in states:
-        return states[key]
     cat = product.get("category", "")
-    canon_alias = LEGACY_TO_CANONICAL_KEY_MAP.get(cat, {}).get(key)
-    if canon_alias and canon_alias in states:
-        return states[canon_alias]
+    canon_alias = LEGACY_TO_CANONICAL_KEY_MAP.get(cat, {}).get(key, key)
+    state = states.get(key, states.get(canon_alias))
+    if state is not None:
+        if (state == "present" and is_external_product(product) and product.get("field_provenance") is not None
+                and get_spec_or_eval(product, key) is None):
+            return "missing"
+        return state
     metrics = (product.get("evaluations") or {}).get("metrics") or {}
     if key in metrics and "status" in metrics[key]:
         return metrics[key]["status"]
