@@ -297,6 +297,8 @@ Capture uses allowlisted HTTPS hosts, validates redirect targets before followin
 
 Step 6I adds objective questionnaire utility for external laptops and phones, with separate configuration and family-stage evidence. Run the offline audit with `python -B tests/audit_step6i.py` against the existing integration cache and questionnaire reports. It saves coverage, feature contributions and source citations under the ignored `backend/data/pilot/objective-feature-engineering/` directory. [Objective feature rules and weight allocation](docs/step-6i-objective-features.md)
 
+Step 6J stages a bounded sample of Blender Open Data and MLCommons Mobile Inference results. Replay the saved sample against the ten existing candidates with `python -B tests/audit_step6j.py`. [Benchmark sources, matching decisions and coverage](docs/step-6j-benchmark-pilot.md)
+
 ```powershell
 python -B -m unittest discover -s tests -p test_ingestion_step6c.py -v
 python -B -m unittest discover -s tests -p test_ingestion_step6e.py -v

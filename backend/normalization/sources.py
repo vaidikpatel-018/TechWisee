@@ -94,7 +94,7 @@ class FieldEvidence:
     def __post_init__(self) -> None:
         _public_url(self.source_url)
         _required_text(self.locator, "evidence locator")
-        if self.scope not in {"family", "configuration", "exact_variant"}:
+        if self.scope not in {"family", "configuration", "exact_variant", "component"}:
             raise ValueError("Unknown evidence scope")
         if self.verified_at is not None:
             _timestamp(self.verified_at, "verification timestamp")

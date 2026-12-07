@@ -27,3 +27,4 @@ backend/data/pilot/Book.xlsx
 backend/data/pilot/output/
 backend/data/pilot/multi-source-integration/
 backend/data/pilot/objective-feature-engineering/
+backend/data/pilot/benchmark-integration/

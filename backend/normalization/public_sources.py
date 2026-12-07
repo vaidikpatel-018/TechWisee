@@ -31,16 +31,19 @@ class RetrievalError(ValueError):
     """Sanitized external request failure."""
 
 
-def _allowed_endpoint(url):
+def _allowed_endpoint(url, hosts=HOSTS):
     target = urlsplit(url)
-    return target.scheme == "https" and target.netloc in HOSTS
+    return target.scheme == "https" and target.netloc in hosts
 
 
 class _PublicRedirectHandler(HTTPRedirectHandler):
     max_redirections = 3
 
+    def __init__(self, hosts=HOSTS):
+        self.hosts = hosts
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _allowed_endpoint(newurl):
+        if not _allowed_endpoint(newurl, self.hosts):
             raise RetrievalError("Unexpected public-source redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -57,12 +60,12 @@ def _delay(value):
     return 2.0
 
 
-def fetch(url, *, byte_range=None, opener=None, sleep=time.sleep):
+def fetch(url, *, byte_range=None, opener=None, sleep=time.sleep, hosts=HOSTS):
     """Read an allowlisted API or an explicitly bounded byte range."""
-    if not _allowed_endpoint(url):
+    if not _allowed_endpoint(url, hosts):
         raise RetrievalError("Unsupported public-source endpoint")
     if opener is None:
-        opener = build_opener(_PublicRedirectHandler()).open
+        opener = build_opener(_PublicRedirectHandler(hosts)).open
     headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
     size = MAX_RESPONSE
     if byte_range is not None:
@@ -74,7 +77,7 @@ def fetch(url, *, byte_range=None, opener=None, sleep=time.sleep):
     for attempt in range(2):
         try:
             with opener(Request(url, headers=headers), timeout=12) as response:
-                if not _allowed_endpoint(response.geturl()):
+                if not _allowed_endpoint(response.geturl(), hosts):
                     raise RetrievalError("Unexpected public-source redirect")
                 if byte_range is not None:
                     expected = f"bytes {start}-{end}/"
