@@ -1,6 +1,6 @@
 import { icon } from '../icons.js';
 import { getCardSpecHighlights } from '../specs.js';
-import { escapeHtml, formatINR, formatProductPrice, store } from '../state.js';
+import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
 
 const CATEGORY_NAME_FALLBACK = {
   laptops: 'Laptops',
@@ -21,6 +21,14 @@ export function getCategoryDisplayName(catId) {
   const found = (store.categories || []).find((c) => c.id === catId);
   if (found && found.name) return found.name;
   return CATEGORY_NAME_FALLBACK[catId] || catId;
+}
+
+export function renderPhotoCredit(product) {
+  const photo = product.image_attribution;
+  if (!photo) return '';
+  return `<small><a href="${escapeHtml(photo.source_url)}">${escapeHtml(photo.title)}</a>
+    by ${escapeHtml(photo.author)} · <a href="${escapeHtml(photo.license_url)}">${escapeHtml(photo.license)}</a>
+    · ${escapeHtml(photo.changes)}</small>`;
 }
 
 /**
@@ -48,6 +56,7 @@ export function renderProductCard(product, options = {}) {
       </div>
 
       <div class="product-card-body">
+        ${renderPhotoCredit(product)}
         <div class="product-card-meta">
           <span class="product-card-kicker">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)}</span>
           ${Number.isFinite(product.rating) ? `<span
@@ -78,9 +87,11 @@ export function renderProductCard(product, options = {}) {
         <div class="product-card-footer">
           <div class="product-card-pricing">
             <div class="product-card-price">${formatProductPrice(product)}</div>
-            ${Number.isFinite(product.price) ? `<div class="product-card-price-note">${product.is_demo === false
-              ? `Reference price ${formatINR(product.price)}`
-              : product.reference_price_type === 'importer_estimate' ? 'Demo import estimate' : 'Demo reference price'}</div>` : ''}
+            ${product.is_demo === false
+              ? `<div class="product-card-price-note">${escapeHtml(formatExternalPriceNote(product))}</div>`
+              : Number.isFinite(product.price)
+                ? `<div class="product-card-price-note">${product.reference_price_type === 'importer_estimate' ? 'Demo import estimate' : 'Demo reference price'}</div>`
+                : ''}
           </div>
 
           <div class="product-card-actions">

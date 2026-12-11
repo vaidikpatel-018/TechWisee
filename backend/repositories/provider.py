@@ -14,6 +14,8 @@ Decouples engines and Flask HTTP endpoints cleanly from storage backing details:
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+import os
+from pathlib import Path
 from typing import Iterator, Mapping, Optional, Tuple
 
 from backend.repositories.in_memory import (
@@ -29,6 +31,9 @@ from backend.repositories.interfaces import (
 
 APP_EXTENSION_KEY = "techwisee_repositories"
 DB_MANAGER_EXTENSION_KEY = "techwisee_db_session_manager"
+PUBLIC_BETA_PREVIEW_MODE = "public-beta"
+RESOLVED_PREVIEW_MODE = "public-beta-resolved"
+INTEGRATION_PREVIEW_MODE = "public-beta-integration"
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,58 @@ def create_default_repositories() -> RepositoryContainer:
         products=InMemoryProductRepository(),
         offers=InMemoryOfferRepository(),
         price_history=InMemoryPriceHistoryRepository(),
+    )
+
+
+def resolve_catalogue_preview(environ: Optional[Mapping[str, str]] = None) -> Optional[str]:
+    """Return opted-in private local catalogue preview mode or None when disabled."""
+    env = os.environ if environ is None else environ
+    raw = (env.get("TECHWISEE_CATALOGUE_PREVIEW") or "").strip().lower()
+    if not raw or raw in {"0", "false", "off", "none"}:
+        return None
+    if raw in {PUBLIC_BETA_PREVIEW_MODE, RESOLVED_PREVIEW_MODE, INTEGRATION_PREVIEW_MODE}:
+        return raw
+    raise ValueError(
+        f"Unsupported TECHWISEE_CATALOGUE_PREVIEW={raw!r}; "
+        f"expected {PUBLIC_BETA_PREVIEW_MODE!r}, {RESOLVED_PREVIEW_MODE!r}, {INTEGRATION_PREVIEW_MODE!r}, or unset."
+    )
+
+
+def create_public_beta_preview_repositories(
+    data_dir: Optional[Path] = None,
+    *,
+    resolved: bool = False,
+    integration: bool = False,
+) -> RepositoryContainer:
+    """Instantiate an isolated in-memory repository container for the private real-catalogue preview."""
+    from backend.normalization.public_beta_adapter import RESOLVED_PUBLIC_BETA_DIR, build_preview_products
+    from backend.normalization.public_beta_integration import INTEGRATION_PUBLIC_BETA_DIR
+
+    if data_dir is None:
+        if integration:
+            data_dir = INTEGRATION_PUBLIC_BETA_DIR
+        elif resolved:
+            data_dir = RESOLVED_PUBLIC_BETA_DIR
+    products, meta = build_preview_products(data_dir)
+    product_categories = {p["id"]: p["category"] for p in products}
+    label = "Integration Public-Beta" if integration else ("Resolved Public-Beta" if resolved else "Public-Beta")
+    return RepositoryContainer(
+        products=InMemoryProductRepository(
+            products,
+            data_source=f"TechWisee {label} Private Preview",
+            data_origin="external",
+            last_updated=str(meta.get("review_date") or "2026-12-08"),
+            is_demo_data=False,
+            preview_mode=True,
+            preview_label=f"{label} · {len(products)} inactive Indian market candidates (local preview only)",
+        ),
+        offers=InMemoryOfferRepository(
+            {},
+            {},
+            product_categories=product_categories,
+            disclosure="Private local catalogue preview — no verified live retailer offers.",
+        ),
+        price_history=InMemoryPriceHistoryRepository({}, {}),
     )
 
 
@@ -99,11 +156,21 @@ def create_configured_repositories(
     Resolve runtime storage backend (`memory` default or `postgres`) strictly without
     silently falling back to demo data if `postgres` is selected and invalid.
     """
-    from backend.db.config import resolve_storage_backend
+    from backend.db.config import DatabaseConfigurationError, resolve_storage_backend
 
     backend = resolve_storage_backend(environ)
+    preview_mode = resolve_catalogue_preview(environ)
     if backend == "postgres":
+        if preview_mode is not None:
+            raise DatabaseConfigurationError(
+                "TECHWISEE_CATALOGUE_PREVIEW cannot be enabled when TECHWISEE_STORAGE_BACKEND='postgres'."
+            )
         return create_postgres_repositories(environ)
+    if preview_mode is not None:
+        return create_public_beta_preview_repositories(
+            resolved=preview_mode == RESOLVED_PREVIEW_MODE,
+            integration=preview_mode == INTEGRATION_PREVIEW_MODE,
+        ), None
     return create_default_repositories(), None
 
 

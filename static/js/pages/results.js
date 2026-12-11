@@ -1,7 +1,7 @@
 import { getCategoryDisplayName } from '../components/product_card.js';
 import { icon } from '../icons.js';
 import { formatSpecValue, humanizeSpecKey } from '../specs.js';
-import { escapeHtml, formatINR, formatProductPrice, store } from '../state.js';
+import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
 
 function getSpecChips(product, catDetail) {
   const keys = (catDetail && catDetail.spec_highlights) || Object.keys(product.specs).slice(0, 5);
@@ -142,17 +142,17 @@ export function renderResultsCards(res) {
               <div class="rec-aside">
                 <div>
                   <div class="price-block">${formatProductPrice(p)}</div>
-                  ${Number.isFinite(p.effective_price ?? p.price) ? `<div class="demo-price-note">${
-                    p.price_resolution?.is_verified_offer
-                      ? `Verified Retailer Listing (${escapeHtml(p.price_resolution.retailer || 'External')}${p.price_resolution.last_verified ? ` &middot; Verified ${escapeHtml(p.price_resolution.last_verified)}` : ''})`
-                      : p.is_demo === false
-                        ? `Reference price ${formatINR(p.price)}`
-                        : p.price_resolution?.is_stale_fallback
+                  ${p.price_resolution?.is_verified_offer
+                    ? `<div class="demo-price-note">Verified Retailer Listing (${escapeHtml(p.price_resolution.retailer || 'External')}${p.price_resolution.last_verified ? ` &middot; Verified ${escapeHtml(p.price_resolution.last_verified)}` : ''})</div>`
+                    : p.is_demo === false
+                      ? `<div class="demo-price-note">${escapeHtml(formatExternalPriceNote(p))}</div>`
+                      : Number.isFinite(p.effective_price ?? p.price) ? `<div class="demo-price-note">${
+                        p.price_resolution?.is_stale_fallback
                           ? `Demo Reference Price (prior external quote${p.price_resolution.last_verified ? ` dated ${escapeHtml(p.price_resolution.last_verified)}` : ''} stale)`
                           : p.reference_price_type === 'importer_estimate'
                             ? 'Estimated Import Price (Demo)'
                             : 'Demo Reference Price (INR)'
-                  }</div>` : ''}
+                      }</div>` : ''}
                 </div>
 
                 <div class="rec-actions">
@@ -312,9 +312,9 @@ export function renderResults() {
                     <div class="rec-aside">
                       <div>
                         <div class="price-block">${formatProductPrice(p)}</div>
-                        ${Number.isFinite(p.price) ? `<div class="demo-price-note">${p.is_demo === false
-                          ? `Reference price ${formatINR(p.price)}`
-                          : p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>` : ''}
+                        ${p.is_demo === false
+                          ? `<div class="demo-price-note">${escapeHtml(formatExternalPriceNote(p))}</div>`
+                          : Number.isFinite(p.price) ? `<div class="demo-price-note">${p.reference_price_type === 'importer_estimate' ? 'Estimated Import Price (Demo)' : 'Demo Reference Price (INR)'}</div>` : ''}
                       </div>
                       <button type="button" class="btn btn-primary btn-sm" data-action="open-product" data-id="${escapeHtml(p.id)}">View Details</button>
                     </div>

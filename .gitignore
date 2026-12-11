@@ -29,3 +29,10 @@ backend/data/pilot/multi-source-integration/
 backend/data/pilot/objective-feature-engineering/
 backend/data/pilot/benchmark-integration/
 backend/data/pilot/external-ingestion/
+backend/data/pilot/real-catalogue-step7a/
+backend/data/pilot/real-catalogue-step7b/
+backend/data/pilot/public-beta/
+backend/data/pilot/Public-Beta/
+backend/data/pilot/public-beta-resolved/
+backend/data/pilot/public-beta-integration/
+backend/data/pilot/step8d-audit/

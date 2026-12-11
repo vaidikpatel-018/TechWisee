@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import {
   escapeHtml,
   formatProductPrice,
+  formatExternalPriceNote,
   persistState,
   resetConsultation,
   sanitizeAnswersForCategory,
@@ -304,6 +305,18 @@ function renderHeader() {
     `
         : ''
     }
+    ${
+      store.previewMode
+        ? `
+      <div class="preview-mode-bar" role="status" style="background:var(--surface); border-top:1px solid var(--border); padding:6px 0; font-size:12.5px; color:var(--ink-secondary);">
+        <div class="container" style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <span><strong>Private Catalogue Preview</strong> &middot; ${escapeHtml(store.previewLabel || '240 inactive Indian market candidates (unverified)')}</span>
+          <span>Recorded prices and availability are unverified</span>
+        </div>
+      </div>
+    `
+        : ''
+    }
   `;
 }
 
@@ -420,12 +433,16 @@ async function loadCategoriesData() {
 async function loadProductsData() {
   try {
     const prodRes = await api.getProducts();
+    store.previewMode = Boolean(prodRes.preview_mode);
+    store.previewLabel = prodRes.preview_label || '';
     allCatalogProducts = prodRes.products || [];
     allCatalogProducts.forEach((p) => {
       cachedProductsById[p.id] = p;
     });
     const pickIds = ['lap-zenbook-14', 'ph-pixel-9-pro', 'tv-lg-c4-55', 'hp-sony-xm5'];
-    store.featuredProducts = pickIds.map((id) => cachedProductsById[id]).filter(Boolean);
+    store.featuredProducts = store.previewMode
+      ? allCatalogProducts.slice(0, 4)
+      : pickIds.map((id) => cachedProductsById[id]).filter(Boolean);
     delete store.featureErrors.products;
     return true;
   } catch (err) {
@@ -827,6 +844,7 @@ function updateSearchBody() {
             </div>
             <div class="search-row-actions">
               <span class="search-row-price">${formatProductPrice(p)}</span>
+              ${p.is_preview_only ? `<small>${escapeHtml(formatExternalPriceNote(p))}</small>` : ''}
               <button
                 type="button"
                 class="btn btn-secondary btn-sm ${isCompared ? 'is-active' : ''}"

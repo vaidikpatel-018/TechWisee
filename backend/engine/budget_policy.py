@@ -375,6 +375,14 @@ def resolve_effective_price(
         )
     elif ref_type == "importer_estimate":
         disclosure = "Illustrative demo importer price estimate — unverified."
+    elif ref_type == "official_mrp" and not is_demo:
+        disclosure = "Manufacturer MRP — not a verified current selling price or live stock."
+    elif ref_type == "observed_offer" and not is_demo:
+        publisher = product.get("price_source_publisher") or "retailer"
+        disclosure = (
+            f"Observed retailer offer from {publisher} "
+            f"(dated {ref_ts or 'unknown'}) — unverified live availability."
+        )
     elif is_demo:
         disclosure = "Illustrative demo reference price — unverified."
     else:

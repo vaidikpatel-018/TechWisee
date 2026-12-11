@@ -30,6 +30,16 @@ const SUGGESTED_SEARCHES = [
   'Keychron',
 ];
 
+const PREVIEW_SUGGESTED_SEARCHES = [
+  'Galaxy A56',
+  'IdeaPad Slim 5',
+  'Canon EOS R50',
+  'WH-CH720N',
+  'Logitech G502',
+  'JBL Flip 7',
+  'Sony DualSense',
+];
+
 function renderStreamTrack(items) {
   const renderSet = (isClone) =>
     items
@@ -74,6 +84,17 @@ export function renderDiscoveryCards() {
   }
   const items = getDiscoveriesList();
   if (!items.length) {
+    if (store.previewMode) {
+      return `
+        <div class="profile-card" style="text-align:center; padding:28px;">
+          <strong>Private Catalogue Preview Active</strong>
+          <p style="color:var(--ink-secondary); margin:8px 0 16px;">
+            Today&apos;s Tech Discoveries requires verified ratings or price history. Browse all 240 inactive Indian market candidates via Categories or Search above.
+          </p>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="go-categories">Browse All 12 Categories</button>
+        </div>
+      `;
+    }
     const message = store.discoveries ? 'No discoveries in this view yet.' : 'Loading catalog discoveries...';
     return `<div class="profile-card" style="text-align:center;">${message}</div>`;
   }
@@ -150,7 +171,7 @@ export function renderLanding() {
 
           <div class="hero-suggestions" aria-label="Suggested searches">
             <span class="hero-suggest-label">Popular:</span>
-            ${SUGGESTED_SEARCHES.map(
+            ${(store.previewMode ? PREVIEW_SUGGESTED_SEARCHES : SUGGESTED_SEARCHES).map(
               (term) => `
               <button
                 type="button"

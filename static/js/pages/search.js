@@ -144,7 +144,7 @@ export function renderSearchPage() {
                     <span class="search-tier-count">${exact.length}</span>
                   </h2>
                 </div>
-                <span class="search-tier-note">${q ? 'Exact model, brand, and spec matches ranked first' : 'Sorted by reference rating and popularity'}</span>
+                <span class="search-tier-note">${q ? 'Exact model, brand, and spec matches ranked first' : store.previewMode ? 'Inactive Indian market candidates (private preview)' : 'Sorted by reference rating and popularity'}</span>
               </div>
               <div class="discoveries-grid">
                 ${exact.map((p) => renderSearchProductCard(p, Boolean(q))).join('')}

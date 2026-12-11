@@ -1,5 +1,6 @@
 import { icon } from '../icons.js';
 import { escapeHtml, formatProductPrice, store } from '../state.js';
+import { renderPhotoCredit } from '../components/product_card.js';
 
 /**
  * Plain-English explanations shown on demand via "What does this mean?" for
@@ -255,6 +256,7 @@ export function renderCompare(categoryProducts = []) {
                     <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">
                       ${escapeHtml(comp.product_a.model)}
                     </button>
+                    ${renderPhotoCredit(comp.product_a)}
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">Details</button>
                 </div>
@@ -275,6 +277,7 @@ export function renderCompare(categoryProducts = []) {
                     <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">
                       ${escapeHtml(comp.product_b.model)}
                     </button>
+                    ${renderPhotoCredit(comp.product_b)}
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">Details</button>
                 </div>

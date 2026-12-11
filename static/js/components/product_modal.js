@@ -1,7 +1,7 @@
 import { icon } from '../icons.js';
 import { buildTechWiseeVerdict, getGroupedSpecifications } from '../specs.js';
-import { escapeHtml, formatINR, formatProductPrice, store } from '../state.js';
-import { getCategoryDisplayName } from './product_card.js';
+import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
+import { getCategoryDisplayName, renderPhotoCredit } from './product_card.js';
 
 function renderSpecsSection(product, categoryName) {
   const { groups, ratings } = getGroupedSpecifications(product);
@@ -148,13 +148,15 @@ export function renderProductDetailModalHtml(product) {
       <div class="pd-hero">
         <div class="pd-media-col">
           <div class="pd-media-frame">
-            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.full_name)} — representative ${escapeHtml(categoryName)} category artwork" />
+            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.image_attribution?.caption || `${product.full_name} — representative ${categoryName} category artwork`)}" />
           </div>
           <div class="pd-media-caption">
             ${icon('image', 13)}
             <span>
               ${
-                isSvg
+                product.image_attribution
+                  ? `${escapeHtml(product.image_attribution.caption)} ${renderPhotoCredit(product)}`
+                  : isSvg
                   ? 'Category illustration — representative artwork, not a model-specific photo'
                   : 'Representative category artwork — not a model-specific photograph'
               }
@@ -169,8 +171,10 @@ export function renderProductDetailModalHtml(product) {
 
             <div class="pd-price-block">
               <div class="pd-price-main">${formatProductPrice(product)}</div>
-              ${Number.isFinite(product.price) ? `<div class="pd-price-meta">
-                ${product.is_demo === false ? `Reference price ${formatINR(product.price)}` : product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'}
+              ${product.is_demo === false
+                ? `<div class="pd-price-meta">${escapeHtml(formatExternalPriceNote(product))} &middot; ${escapeHtml(product.data_source)}</div>`
+                : Number.isFinite(product.price) ? `<div class="pd-price-meta">
+                ${product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'}
                 &middot; ${escapeHtml(product.data_source)}${product.last_updated ? ` (Updated ${escapeHtml(product.last_updated)}${product.reference_price_verification === 'verified' ? '' : ' &middot; Unverified'})` : ''}
               </div>` : ''}
             </div>

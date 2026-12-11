@@ -219,7 +219,7 @@ def get_todays_discoveries(
             if idx < len(group):
                 featured_mix.append(group[idx])
 
-    return {
+    payload = {
         "featured_mix": featured_mix,
         "buckets": {
             "popular": popular,
@@ -230,3 +230,7 @@ def get_todays_discoveries(
         "is_demo_data": bool(prod_meta.get("is_demo_data", True)),
         "data_origin": prod_meta.get("data_origin", "demo"),
     }
+    if prod_meta.get("preview_mode"):
+        payload["preview_mode"] = True
+        payload["preview_label"] = prod_meta.get("preview_label")
+    return payload

@@ -24,7 +24,17 @@ from backend.categories.registry import CATEGORIES
 from backend.data.compat import get_field_state, get_spec_or_eval
 from backend.engine.constraints import evaluate_capability, evaluate_numeric_spec
 from backend.engine.objective_features import (
-    OBJECTIVE_CATEGORIES, body_volume_cm3, dedicated_vram, native_resolution, objective_spec, pixel_density,
+    OBJECTIVE_CATEGORIES,
+    body_volume_cm3,
+    dedicated_vram,
+    gaming_platform_matches,
+    gpu_dedication_state,
+    monitor_pixel_density,
+    native_resolution,
+    objective_spec,
+    parse_sample_rate_khz,
+    pixel_density,
+    smartphone_camera_versatility,
 )
 
 ALGORITHM_VERSION = "step2c_weighted_utility_v2"
@@ -249,7 +259,7 @@ def _transfer_weight(weights, feature, shares):
 
 
 def _allocate_objective_weights(weights, category, answers):
-    """Allocate across distinct requirements before examining any candidate."""
+    """Allocate across distinct objective requirements before examining any candidate."""
     usage = str(answers.get("usage") or "")
     if category == "laptops":
         deals = answers.get("dealbreakers")
@@ -262,17 +272,31 @@ def _allocate_objective_weights(weights, category, answers):
         _transfer_weight(weights, "portability_score", {mass_feature: 0.50, "body_volume_cm3": 0.20})
         if usage in {"programming", "college", "office", "business", "general"}:
             _transfer_weight(weights, "cpu_score", {"ram_gb": 0.25, "storage_gb": 0.10})
-        if usage in {"gaming", "creative"} or answers.get("graphics") == "heavy":
-            _transfer_weight(weights, "gpu_score", {"gpu_vram_gb": 0.25})
+        elif usage in {"gaming", "creative"}:
+            _transfer_weight(weights, "cpu_score", {"ram_gb": 0.15, "storage_gb": 0.10})
+        if usage in {"gaming", "creative"} or answers.get("graphics") in ("heavy", "moderate"):
+            gpu_shares = {"dedicated_gpu_fit": 0.35}
+            if usage in {"gaming", "creative"} or answers.get("graphics") == "heavy":
+                gpu_shares["gpu_vram_gb"] = 0.25
+            _transfer_weight(weights, "gpu_score", gpu_shares)
+        if weights.get("battery_hours", 0.0) > 0.0:
+            _transfer_weight(weights, "battery_hours", {"battery_wh": 0.45})
         if usage == "gaming":
             display = {"refresh_hz": 0.40, "pixel_density_ppi": 0.10}
         elif usage == "creative" or answers.get("priority") == "display":
             display = {"native_megapixels": 0.45, "refresh_hz": 0.05}
         else:
             display = {"pixel_density_ppi": 0.45, "refresh_hz": 0.10}
-    else:
+        _transfer_weight(weights, "display_score", display)
+        return
+
+    if category == "smartphones":
         if usage in {"gaming", "everyday", ""}:
             _transfer_weight(weights, "perf_score", {"ram_gb": 0.30, "storage_gb": 0.10})
+        else:
+            _transfer_weight(weights, "perf_score", {"ram_gb": 0.22, "storage_gb": 0.10})
+        _transfer_weight(weights, "battery_score", {"battery_mah": 0.55})
+        _transfer_weight(weights, "camera_score", {"camera_feature_fit": 0.45})
         if usage == "gaming":
             display = {"refresh_hz": 0.45, "pixel_density_ppi": 0.10}
         elif answers.get("display_pref") == "large":
@@ -283,7 +307,75 @@ def _allocate_objective_weights(weights, category, answers):
             display = {"pixel_density_ppi": 0.25, "refresh_hz": 0.20}
             if usage in {"everyday", ""}:
                 display.update(weight_g=0.10, body_volume_cm3=0.05)
-    _transfer_weight(weights, "display_score", display)
+        _transfer_weight(weights, "display_score", display)
+        return
+
+    if category == "televisions":
+        _transfer_weight(weights, "contrast_score", {"tv_panel_contrast_fit": 0.55, "tv_resolution_fit": 0.15})
+        _transfer_weight(weights, "motion_score", {"refresh_hz": 0.70})
+        if weights.get("gaming_score", 0.0) > 0.0:
+            _transfer_weight(weights, "gaming_score", {"tv_gaming_spec_fit": 0.55})
+        return
+
+    if category == "monitors":
+        _transfer_weight(weights, "sharpness_score", {"monitor_ppi_fit": 0.70})
+        _transfer_weight(weights, "color_gamut_pct", {"monitor_panel_fit": 0.35})
+        ergo_shares = {"size_in": 0.35}
+        if weights.get("refresh_hz", 0.0) <= 0.0:
+            ergo_shares["refresh_hz"] = 0.20
+        _transfer_weight(weights, "ergonomics_score", ergo_shares)
+        return
+
+    if category == "cameras":
+        sensor_shares = {"sensor_format_fit": 0.55}
+        if weights.get("megapixels", 0.0) <= 0.0:
+            sensor_shares["megapixels"] = 0.18
+        _transfer_weight(weights, "sensor_score", sensor_shares)
+        _transfer_weight(weights, "video_score", {"video_spec_fit": 0.70})
+        return
+
+    if category == "headphones":
+        if weights.get("mic_score", 0.0) > 0.0:
+            _transfer_weight(weights, "mic_score", {"microphone_fit": 0.50})
+        return
+
+    if category == "microphones":
+        if answers.get("connection") in ("usb", "xlr"):
+            weights["connection_fit"] = max(weights.get("connection_fit", 0.0), 0.14)
+        _transfer_weight(weights, "noise_rejection_score", {"polar_capsule_noise_fit": 0.45})
+        _transfer_weight(weights, "ease_of_use_score", {"usb_plug_play_fit": 0.55})
+        _transfer_weight(weights, "voice_clarity_score", {"capsule_usage_fit": 0.35, "sample_rate_fit": 0.20})
+        return
+
+    if category == "mice":
+        ergo_key = "weight_g"
+        _transfer_weight(weights, "ergo_score", {ergo_key: 0.50, "mouse_connectivity_fit": 0.25})
+        _transfer_weight(weights, "sensor_score", {"sensor_dpi": 0.35})
+        return
+
+    if category == "keyboards":
+        _transfer_weight(weights, "typing_feel_score", {"switch_preference_fit": 0.55})
+        _transfer_weight(weights, "gaming_latency_score", {"keyboard_latency_fit": 0.55})
+        _transfer_weight(weights, "portability_score", {"keyboard_layout_fit": 0.35, "keyboard_connectivity_fit": 0.30})
+        _transfer_weight(weights, "build_score", {"hot_swappable_fit": 0.25})
+        return
+
+    if category == "speakers":
+        _transfer_weight(weights, "portability_score", {"speaker_portability_fit": 0.55})
+        _transfer_weight(weights, "bass_score", {"frequency_low_hz": 0.35})
+        _transfer_weight(weights, "clarity_score", {"speaker_connectivity_role_fit": 0.35})
+        return
+
+    if category == "tablets":
+        _transfer_weight(weights, "perf_score", {"ram_gb": 0.35, "storage_gb": 0.15})
+        _transfer_weight(weights, "display_score", {"size_in": 0.45})
+        _transfer_weight(weights, "portability_score", {"weight_g": 0.55})
+        _transfer_weight(weights, "stylus_score", {"stylus_support_fit": 0.60})
+        return
+
+    if category == "gaming":
+        _transfer_weight(weights, "precision_score", {"accessory_type_fit": 0.40})
+        _transfer_weight(weights, "feature_score", {"gaming_platform_connectivity_fit": 0.45})
 
 
 def _is_heavy_ram_workload(category_id: str, answers: Dict[str, Any]) -> bool:
@@ -456,6 +548,8 @@ def compute_feature_utility(
                 return "present", _piecewise_linear(val, [(4.0, 0.10), (8.0, 0.28), (16.0, 0.68), (32.0, 0.95), (64.0, 1.00)])
             # Basic/student/office workloads exhibit strong diminishing returns above 16 GB
             return "present", _piecewise_linear(val, [(4.0, 0.20), (8.0, 0.52), (16.0, 0.90), (32.0, 0.96), (64.0, 1.00)])
+        if category_id == "tablets":
+            return "present", _piecewise_linear(val, [(4.0, 0.28), (6.0, 0.54), (8.0, 0.78), (12.0, 0.94), (16.0, 1.00)])
         return "present", _piecewise_linear(val, [(4.0, 0.20), (8.0, 0.62), (12.0, 0.86), (16.0, 0.96), (24.0, 1.00)])
 
     if feat_key == "storage_gb":
@@ -541,14 +635,67 @@ def compute_feature_utility(
         return "present", _piecewise_linear(val, [(90.0, 0.66), (125.0, 0.74), (1000.0, 0.95), (4000.0, 1.00)])
 
     if feat_key == "watts_rms":
+        if usage == "portable":
+            return "present", _piecewise_linear(val, [(4.0, 0.45), (10.0, 0.68), (25.0, 0.88), (60.0, 1.00)])
         return "present", _piecewise_linear(val, [(15.0, 0.22), (35.0, 0.58), (75.0, 0.86), (150.0, 1.00)])
+
+    if feat_key == "battery_wh":
+        return "present", _piecewise_linear(val, [(40.0, 0.25), (56.0, 0.58), (75.0, 0.85), (95.0, 1.00)])
+
+    if feat_key == "battery_mah":
+        return "present", _piecewise_linear(val, [(3500.0, 0.20), (4500.0, 0.55), (5200.0, 0.82), (6500.0, 1.00)])
+
+    if feat_key == "sensor_dpi":
+        if usage in ("esports", "competitive", "gaming"):
+            return "present", _piecewise_linear(val, [(8000.0, 0.45), (16000.0, 0.78), (25000.0, 0.95), (30000.0, 1.00)])
+        return "present", _piecewise_linear(val, [(1000.0, 0.68), (4000.0, 0.92), (8000.0, 1.00)])
+
+    if feat_key == "frequency_low_hz":
+        # Lower minimum frequency response indicates deeper bass extension.
+        return "present", _piecewise_linear(val, [(35.0, 1.00), (45.0, 0.85), (60.0, 0.60), (95.0, 0.25)])
+
+    if feat_key == "weight_g":
+        if category_id == "tablets":
+            return "present", _piecewise_linear(val, [(320.0, 1.00), (460.0, 0.82), (550.0, 0.58), (680.0, 0.25)])
+        if category_id == "mice":
+            if usage in ("esports", "competitive", "gaming"):
+                return "present", _piecewise_linear(val, [(50.0, 1.00), (65.0, 0.88), (85.0, 0.52), (120.0, 0.15)])
+            return "present", _piecewise_linear(val, [(65.0, 0.82), (95.0, 0.86), (125.0, 0.66), (155.0, 0.35)])
+
+    if feat_key == "size_in":
+        if category_id == "monitors":
+            if usage in ("gaming", "competitive"):
+                return "present", _piecewise_linear(val, [(21.5, 0.45), (24.0, 0.78), (27.0, 0.95), (32.0, 0.90)])
+            return "present", _piecewise_linear(val, [(21.5, 0.35), (24.0, 0.65), (27.0, 0.90), (32.0, 0.98), (34.0, 1.00)])
+        if category_id == "tablets":
+            if usage in ("laptop_alt", "drawing"):
+                return "present", _piecewise_linear(val, [(8.5, 0.32), (10.5, 0.68), (11.5, 0.88), (12.4, 0.98), (13.0, 1.00)])
+            return "present", _piecewise_linear(val, [(8.3, 0.48), (10.4, 0.78), (11.5, 0.92), (12.4, 1.00)])
 
     # Safe fallback bounded scaling for any unforeseen positive numeric field
     return "present", _piecewise_linear(val, [(0.0, 0.0), (50.0, 0.55), (100.0, 0.88), (200.0, 1.00)])
 
 
+def _bool_capability_utility(state: str) -> Tuple[str, Optional[float]]:
+    if state == "unknown":
+        return "unknown_missing", None
+    return ("present", 1.0) if state == "confirmed_true" else ("known_unsupported", 0.0)
+
+
+def _table_lookup_utility(value: Optional[str], rules: Tuple[Tuple[Tuple[str, ...], float], ...], default: float = 0.5) -> Tuple[str, Optional[float]]:
+    if not isinstance(value, str) or not value.strip():
+        return "unknown_missing", None
+    low = value.lower()
+    for tokens, util in rules:
+        if any(tok in low for tok in tokens):
+            return "present", util
+    return "present", default
+
+
 def _objective_feature_utility(feature, product, category, answers):
     laptop = category == "laptops"
+    usage = str(answers.get("usage") or "")
+
     if feature in ("ram_gb", "storage_gb", "refresh_hz", "software_years", "target_screen_fit"):
         field = "display_size_in" if feature == "target_screen_fit" else feature
         value = objective_spec(product, field)
@@ -557,13 +704,27 @@ def _objective_feature_utility(feature, product, category, answers):
         explicit = str(answers.get("ram" if field == "ram_gb" else "storage", ""))
         targets = {"8", "16", "32", "64"} if field == "ram_gb" and laptop else (
             {"256", "512", "1024", "2048"} if field == "storage_gb" and laptop else
-            {"128", "256", "512", "1024"} if field == "storage_gb" else set())
+            {"128", "256", "512", "1024"} if field == "storage_gb" and category == "smartphones" else set())
         if explicit in targets:
             target = int(explicit)
             if field == "storage_gb":
                 target = {1024: 1000, 2048: 2000}.get(target, target)
             return "present", min(1.0, value / target)
+        if category == "televisions" and feature == "refresh_hz":
+            return "present", _piecewise_linear(value, [(50.0, 0.42), (60.0, 0.52), (100.0, 0.88), (120.0, 0.96), (144.0, 1.00)])
         return None  # Reuse the workload curves and screen-size bands.
+
+    if feature == "size_in" and category == "tablets":
+        screen_val = objective_spec(product, "screen_in")
+        if screen_val is None:
+            return "unknown_missing", None
+        anchors = (
+            [(8.5, 0.32), (10.5, 0.68), (11.5, 0.88), (12.4, 0.98), (13.0, 1.00)]
+            if usage in ("laptop_alt", "drawing")
+            else [(8.3, 0.48), (10.4, 0.78), (11.5, 0.92), (12.4, 1.00)]
+        )
+        return "present", _piecewise_linear(screen_val, anchors)
+
     if feature == "pixel_density_ppi":
         value = pixel_density(product)
         anchors = [(100, .25), (140, .65), (200, .9), (240, 1)] if laptop else [
@@ -577,20 +738,205 @@ def _objective_feature_utility(feature, product, category, answers):
         value = body_volume_cm3(product)
         anchors = [(800, 1), (1500, .70), (2400, .30), (3200, 0)] if laptop else [
             (75, 1), (95, .75), (125, .40), (160, 0)]
-    elif feature in ("weight_kg", "weight_g", "lightweight_fit"):
+    elif feature in ("weight_kg", "lightweight_fit") or (feature == "weight_g" and category == "smartphones"):
         value = objective_spec(product, "weight_kg" if laptop else "weight_g")
         anchors = [(1.5, 1), (2.5, 0)] if feature == "lightweight_fit" else (
             [(1.1, 1), (1.5, .8), (2, .45), (3, 0)] if laptop else [(150, 1), (180, .8), (220, .4), (270, 0)])
     elif feature == "gpu_vram_gb":
         value = dedicated_vram(product)
         anchors = [(2, .15), (4, .40), (8, .75), (12, .95), (16, 1)]
-    elif feature in ("oled_or_color_fit", "quiet_fit", "upgradeable_fit"):
+    elif feature == "dedicated_gpu_fit":
+        return _bool_capability_utility(gpu_dedication_state(product))
+    elif feature in ("oled_or_color_fit", "quiet_fit", "upgradeable_fit", "microphone_fit"):
         capability = {"oled_or_color_fit": "is_oled_or_wide_gamut", "quiet_fit": "is_quiet",
-                      "upgradeable_fit": "is_upgradeable"}[feature]
-        state = evaluate_capability(product, capability)
-        if state == "unknown":
+                      "upgradeable_fit": "is_upgradeable", "microphone_fit": "has_microphone"}[feature]
+        return _bool_capability_utility(evaluate_capability(product, capability))
+    elif feature == "camera_feature_fit":
+        versatility = smartphone_camera_versatility(product)
+        return ("present", versatility) if versatility is not None else ("unknown_missing", None)
+    elif feature == "tv_panel_contrast_fit":
+        return _table_lookup_utility(
+            objective_spec(product, "panel_type"),
+            ((("oled",), 1.0), (("mini led", "mini-led"), 0.85), (("qled",), 0.68), (("led", "lcd"), 0.45)),
+        )
+    elif feature == "tv_resolution_fit":
+        return _table_lookup_utility(
+            objective_spec(product, "resolution"),
+            ((("3840", "4k", "7680", "8k"), 1.0), (("1920", "1080", "full hd"), 0.55), (("1366", "720", "hd"), 0.25)),
+        )
+    elif feature == "tv_gaming_spec_fit":
+        res_st, res_u = _objective_feature_utility("tv_resolution_fit", product, category, answers)
+        hz_val = objective_spec(product, "refresh_hz")
+        if res_st != "present" or res_u is None or hz_val is None:
             return "unknown_missing", None
-        return ("present", 1.0) if state == "confirmed_true" else ("known_unsupported", 0.0)
+        hz_u = _piecewise_linear(hz_val, [(50.0, 0.30), (60.0, 0.45), (100.0, 0.88), (120.0, 0.96), (144.0, 1.00)])
+        return "present", _clamp01(0.65 * hz_u + 0.35 * res_u)
+    elif feature == "monitor_ppi_fit":
+        value = monitor_pixel_density(product)
+        anchors = [(75, 0.20), (92, 0.52), (109, 0.78), (140, 0.94), (163, 1.00)]
+    elif feature == "monitor_panel_fit":
+        rules = (
+            ((("oled",), 1.0), (("ips",), 0.85), (("va",), 0.68), (("tn",), 0.55))
+            if usage == "gaming"
+            else ((("oled",), 1.0), (("ips",), 0.88), (("va",), 0.55), (("tn",), 0.25))
+        )
+        return _table_lookup_utility(objective_spec(product, "panel_type"), rules)
+    elif feature == "sensor_format_fit":
+        return _table_lookup_utility(
+            objective_spec(product, "sensor_format"),
+            ((("medium",), 1.0), (("full",), 0.95), (("aps-c", "aps c"), 0.75), (("four thirds", "mft"), 0.60), (("1-inch", "1 inch"), 0.40)),
+        )
+    elif feature == "video_spec_fit":
+        rules = (
+            ((("8k",), 1.0), (("4k60", "4k 60"), 1.0), (("4k",), 0.75), (("full hd", "1080"), 0.30))
+            if answers.get("video_res") == "4k60"
+            else ((("8k",), 1.0), (("4k",), 0.90), (("full hd", "1080"), 0.40))
+        )
+        return _table_lookup_utility(objective_spec(product, "video_label"), rules)
+    elif feature == "polar_capsule_noise_fit":
+        cap = str(objective_spec(product, "capsule_type") or "").lower()
+        pol = str(objective_spec(product, "polar_pattern") or "").lower()
+        if not cap or not pol:
+            return "unknown_missing", None
+        base = 0.90 if "dynamic" in cap else 0.58
+        if "supercardioid" in pol or "hypercardioid" in pol or "cardioid" in pol:
+            return "present", base
+        return "present", max(0.20, base - 0.30)
+    elif feature == "usb_plug_play_fit":
+        if answers.get("connection") == "xlr":
+            return _bool_capability_utility(evaluate_capability(product, "supports_xlr"))
+        usb = evaluate_capability(product, "supports_usb")
+        if usb == "confirmed_true":
+            return "present", 1.0
+        xlr = evaluate_capability(product, "supports_xlr")
+        if xlr == "confirmed_true":
+            return "present", 0.30
+        return ("known_unsupported", 0.0) if usb == "confirmed_false" else ("unknown_missing", None)
+    elif feature == "capsule_usage_fit":
+        rules = ((("condenser",), 0.95), (("dynamic",), 0.60)) if usage == "singing" else ((("dynamic",), 0.95), (("condenser",), 0.55))
+        return _table_lookup_utility(objective_spec(product, "capsule_type"), rules)
+    elif feature == "sample_rate_fit":
+        value = parse_sample_rate_khz(objective_spec(product, "sample_rate"))
+        anchors = [(44.1, 0.65), (48.0, 0.78), (96.0, 1.00), (192.0, 1.00)]
+    elif feature == "mouse_connectivity_fit":
+        conn = objective_spec(product, "connectivity")
+        if not isinstance(conn, str) or not conn.strip():
+            return "unknown_missing", None
+        low = conn.lower()
+        is_low_latency = any(tok in low for tok in ("lightspeed", "receiver", "2.4", "wired", "usb", "wireless"))
+        has_wireless = any(tok in low for tok in ("wireless", "bluetooth", "lightspeed", "receiver"))
+        if usage in ("esports", "competitive", "gaming"):
+            return "present", 0.95 if is_low_latency else 0.30
+        return "present", 0.95 if has_wireless else 0.50
+    elif feature == "switch_preference_fit":
+        sw = objective_spec(product, "switch_type")
+        if not isinstance(sw, str) or not sw.strip():
+            return "unknown_missing", None
+        low = sw.lower()
+        pref = str(answers.get("switch_pref") or "").lower()
+        if pref == "mechanical":
+            return "present", 1.0 if "mechanical" in low or "outemu" in low else (0.70 if "optical" in low else 0.25)
+        if pref == "optical":
+            return "present", 1.0 if "optical" in low else (0.75 if "mechanical" in low else 0.25)
+        if pref in ("silent", "scissor", "low_profile", "membrane"):
+            return "present", 1.0 if any(t in low for t in ("scissor", "chiclet", "membrane", "dome", "silent")) else 0.55
+        if usage == "gaming":
+            return _table_lookup_utility(sw, ((("optical", "analog"), 0.95), (("mechanical", "outemu"), 0.82), (("mecha",), 0.55), (("membrane", "chiclet", "scissor"), 0.35)))
+        if usage == "office":
+            return _table_lookup_utility(sw, ((("scissor", "chiclet", "silent"), 0.90), (("mechanical", "outemu"), 0.82), (("membrane", "dome"), 0.72), (("optical",), 0.68)))
+        return _table_lookup_utility(sw, ((("mechanical", "outemu"), 0.90), (("scissor", "chiclet"), 0.78), (("optical",), 0.75), (("membrane", "dome", "mecha"), 0.55)))
+    elif feature == "keyboard_latency_fit":
+        conn = str(objective_spec(product, "connectivity") or "").lower()
+        sw = str(objective_spec(product, "switch_type") or "").lower()
+        if not conn and not sw:
+            return "unknown_missing", None
+        conn_u = 0.95 if any(t in conn for t in ("2.4", "receiver", "usb", "wired")) else (0.45 if "bluetooth" in conn else 0.65)
+        sw_u = 0.95 if ("optical" in sw or "analog" in sw) else (0.80 if "mechanical" in sw or "outemu" in sw else 0.45)
+        return "present", _clamp01(0.55 * sw_u + 0.45 * conn_u)
+    elif feature == "keyboard_layout_fit":
+        rules = (
+            ((("60%", "75%", "tkl", "tenkeyless", "compact"), 0.90), (("full",), 0.72))
+            if usage == "gaming"
+            else ((("75%", "tkl", "tenkeyless", "full"), 0.92), (("compact", "60%"), 0.68))
+        )
+        return _table_lookup_utility(objective_spec(product, "layout"), rules)
+    elif feature == "keyboard_connectivity_fit":
+        conn = objective_spec(product, "connectivity")
+        if not isinstance(conn, str) or not conn.strip():
+            return "unknown_missing", None
+        low = conn.lower()
+        if usage == "office":
+            return "present", 0.95 if ("bluetooth" in low or "2.4" in low or "receiver" in low) else 0.55
+        if usage == "gaming":
+            return "present", 0.95 if any(t in low for t in ("2.4", "receiver", "usb", "wired")) else 0.40
+        return "present", 0.90 if ("bluetooth" in low and ("2.4" in low or "usb" in low)) else 0.78
+    elif feature == "hot_swappable_fit":
+        hw = objective_spec(product, "hot_swappable")
+        if not isinstance(hw, bool):
+            return "unknown_missing", None
+        return ("present", 1.0) if hw else ("known_unsupported", 0.0)
+    elif feature == "speaker_portability_fit":
+        st = str(objective_spec(product, "speaker_type") or "").lower()
+        batt = evaluate_capability(product, "is_battery_powered")
+        if not st or batt == "unknown":
+            return "unknown_missing", None
+        if usage == "portable":
+            if batt == "confirmed_false":
+                return "known_unsupported", 0.0
+            return "present", 0.95 if "portable" in st else (0.60 if "party" in st else 0.30)
+        return "present", 0.85 if st in ("desktop", "home") else 0.65
+    elif feature == "speaker_connectivity_role_fit":
+        st = str(objective_spec(product, "speaker_type") or "").lower()
+        conn = str(objective_spec(product, "connectivity") or "").lower()
+        if not st or not conn:
+            return "unknown_missing", None
+        if usage == "home_hifi":
+            return "present", 0.95 if ("home" in st or "wi-fi" in conn) else 0.55
+        if usage == "desk_studio":
+            return "present", 0.95 if ("desktop" in st or "aux" in conn) else 0.50
+        return "present", 0.95 if ("portable" in st and "bluetooth" in conn) else 0.60
+    elif feature == "stylus_support_fit":
+        raw = objective_spec(product, "stylus_support")
+        if raw is None:
+            return "unknown_missing", None
+        if isinstance(raw, bool):
+            return ("present", 1.0) if raw else ("known_unsupported", 0.0)
+        low = str(raw).lower()
+        if any(t in low for t in ("no", "none", "unsupported")):
+            return "known_unsupported", 0.0
+        return "present", 1.0
+    elif feature == "accessory_type_fit":
+        acc = objective_spec(product, "accessory_type")
+        if not isinstance(acc, str) or not acc.strip():
+            return "unknown_missing", None
+        low = acc.lower()
+        wanted = str(answers.get("accessory_type") or "").strip().lower()
+        if wanted:
+            return ("present", 1.0) if wanted in low else ("known_unsupported", 0.0)
+        if usage == "competitive":
+            if any(t in low for t in ("gamepad", "controller", "wheel")):
+                return "present", 0.95
+            if any(t in low for t in ("headset", "earbuds")):
+                return "present", 0.65
+            return "present", 0.20
+        if usage == "streaming":
+            return "present", 0.90 if any(t in low for t in ("remote", "headset", "earbuds", "controller")) else 0.65
+        return "present", 0.85 if any(t in low for t in ("gamepad", "controller", "headset", "earbuds", "remote player")) else 0.65
+    elif feature == "gaming_platform_connectivity_fit":
+        plat = objective_spec(product, "platform")
+        conn = objective_spec(product, "connectivity")
+        if not isinstance(plat, str) or not plat.strip():
+            return "unknown_missing", None
+        wanted_plat = str(answers.get("platform") or "").strip()
+        if wanted_plat:
+            matched = gaming_platform_matches(plat, wanted_plat)
+            if matched is False:
+                return "known_unsupported", 0.0
+            plat_u = 1.0 if matched else 0.5
+        else:
+            plat_u = 0.95 if ("," in plat or "/" in plat) else 0.72
+        conn_u = 0.90 if isinstance(conn, str) and any(t in conn.lower() for t in ("2.4", "lightspeed", "usb", "wireless", "bluetooth")) else 0.65
+        return "present", _clamp01(0.70 * plat_u + 0.30 * conn_u)
     else:
         return None
     return ("present", _piecewise_linear(value, anchors)) if value is not None else ("unknown_missing", None)

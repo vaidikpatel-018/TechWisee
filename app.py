@@ -16,8 +16,9 @@ from backend.engine.discoveries import get_todays_discoveries
 from backend.engine.price_radar import get_price_radar_for_product, list_price_radar_highlights
 from backend.engine.price_timing import predict_best_time_to_buy
 from backend.engine.profiler import build_tech_profile
-from backend.engine.recommender import ALGORITHM_VERSION, recommend_products
+from backend.engine.recommender import ALGORITHM_VERSION, recommend_diagnostic_products, recommend_products
 from backend.engine.search import rank_products_by_query, search_catalog
+from backend.normalization.public_beta_images import PREVIEW_IMAGE_DIR
 from backend.db.session import bind_session_teardown
 from backend.repositories import (
     APP_EXTENSION_KEY,
@@ -28,6 +29,7 @@ from backend.repositories import (
     create_configured_repositories,
     resolve_repositories,
 )
+from backend.repositories.in_memory import InMemoryProductRepository
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -60,6 +62,16 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
     def _repos() -> RepositoryContainer:
         return resolve_repositories(application.extensions.get(APP_EXTENSION_KEY))
 
+    private_preview = (
+        isinstance(container.products, InMemoryProductRepository)
+        and container.products.is_private_preview
+    )
+    if private_preview:
+        @application.before_request
+        def _require_local_preview():
+            if request.remote_addr not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                return jsonify({"error": "Private catalogue preview is restricted to loopback clients."}), 403
+
     @application.after_request
     def _no_cache_dev_assets(response):
         if request.path.startswith("/static/js/") or request.path.startswith("/static/css/"):
@@ -78,11 +90,22 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
             return send_from_directory(local_img_dir, filename)
         return jsonify({"error": "Image not found"}), 404
 
+    @application.route("/api/preview/photo/<product_id>")
+    def serve_preview_photo(product_id: str):
+        products = _repos().products
+        if private_preview:
+            product = products.get_by_id(product_id)
+            if product and product.get("image_attribution"):
+                response = send_from_directory(PREVIEW_IMAGE_DIR, f"{product_id}.jpg", mimetype="image/jpeg")
+                response.cache_control.private = True
+                return response
+        return jsonify({"error": "Image not found"}), 404
+
     @application.route("/api/health")
     def api_health():
         repos = _repos()
         meta = repos.products.get_metadata()
-        return jsonify({
+        payload = {
             "status": "ok",
             "platform": "TechWisee",
             "total_categories": len(CATEGORIES),
@@ -92,7 +115,11 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
             "data_source": meta["data_source"],
             "data_origin": meta["data_origin"],
             "last_updated": meta["last_updated"],
-        })
+        }
+        if meta.get("preview_mode"):
+            payload["preview_mode"] = True
+            payload["preview_label"] = meta.get("preview_label")
+        return jsonify(payload)
 
     @application.route("/api/categories")
     def api_categories():
@@ -161,13 +188,17 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
                 )
             )
 
-        return jsonify({
+        payload = {
             "products": items,
             "total": len(items),
             "is_demo_data": bool(meta["is_demo_data"]),
             "data_origin": meta["data_origin"],
             "data_source": meta["data_source"],
-        })
+        }
+        if meta.get("preview_mode"):
+            payload["preview_mode"] = True
+            payload["preview_label"] = meta.get("preview_label")
+        return jsonify(payload)
 
     @application.route("/api/search")
     def api_search():
@@ -290,6 +321,44 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
         except Exception as exc:
             application.logger.exception("POST /api/recommend failed for category_id=%s", category_id)
             return jsonify({"error": "Unable to complete recommendations right now."}), 500
+
+    @application.route("/api/diagnostic/recommend", methods=["POST"])
+    def api_diagnostic_recommend():
+        if os.environ.get("TECHWISEE_STORAGE_BACKEND", "memory").strip().lower() != "memory":
+            return jsonify({"error": "Diagnostic recommendation preview is restricted to memory backend."}), 403
+        if request.remote_addr not in ("127.0.0.1", "::1", "::ffff:127.0.0.1", None):
+            return jsonify({"error": "Diagnostic recommendation preview is restricted to loopback clients."}), 403
+        repos = _repos()
+        meta = repos.products.get_metadata() or {}
+        if getattr(repos.products, "session_manager", None) is not None or not meta.get("preview_mode") or meta.get("data_origin") != "external":
+            return jsonify({"error": "Diagnostic recommendation preview requires local external preview mode."}), 403
+
+        data = request.get_json(silent=True) or {}
+        category_id = data.get("category_id")
+        if not category_id:
+            return jsonify({"error": "category_id is required."}), 400
+        answers = data.get("answers", {})
+        mandatory_flags = data.get("mandatory_flags", {})
+        if not isinstance(answers, dict) or (mandatory_flags is not None and not isinstance(mandatory_flags, dict)):
+            return jsonify({"error": "answers and mandatory_flags must be JSON objects."}), 400
+        try:
+            raw_limit = data.get("limit", 8)
+            limit = int(8 if raw_limit is None else raw_limit)
+            result = recommend_diagnostic_products(
+                category_id,
+                answers,
+                mandatory_flags or {},
+                limit=limit,
+                repositories=repos,
+            )
+            return jsonify(result)
+        except PermissionError as exc:
+            return jsonify({"error": str(exc)}), 403
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception:
+            application.logger.exception("POST /api/diagnostic/recommend failed for category_id=%s", category_id)
+            return jsonify({"error": "Unable to complete diagnostic recommendation check right now."}), 500
 
     @application.route("/api/compare", methods=["POST"])
     def api_compare():

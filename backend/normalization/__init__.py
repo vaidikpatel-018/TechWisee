@@ -14,10 +14,12 @@ from backend.normalization.parsers import (
     parse_display_resolution,
     parse_display_size,
     parse_inr_price,
+    parse_megapixels,
     parse_ram,
     parse_refresh_rate,
     parse_storage,
     parse_verification_date,
+    parse_watts_rms,
 )
 from backend.normalization.pipeline import normalize_workbook, write_pilot_outputs
 from backend.normalization.xlsx_reader import WorkbookReadError, list_xlsx_sheets
@@ -39,9 +41,11 @@ __all__ = [
     "parse_display_resolution",
     "parse_display_size",
     "parse_inr_price",
+    "parse_megapixels",
     "parse_ram",
     "parse_refresh_rate",
     "parse_storage",
     "parse_verification_date",
+    "parse_watts_rms",
     "write_pilot_outputs",
 ]

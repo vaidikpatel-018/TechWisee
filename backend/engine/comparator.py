@@ -83,6 +83,26 @@ def _format_value(
     if product and _is_ac_powered_speaker(product) and key == "battery_hours" and (val is None or val == 0):
         return "AC powered — no internal battery"
 
+    if key == "price" and product and product.get("is_preview_only"):
+        parts = []
+        price_type = product.get("price_type")
+        if not _is_missing(val) and price_type != "MRP":
+            conditional = product.get("price_conditionality") not in (None, "unconditional")
+            label = "Conditional offer" if conditional else "Observed selling price"
+            parts.append(f"{label} {format_inr(val)}")
+        else:
+            parts.append("Selling price unavailable")
+        if product.get("price_observation_date"):
+            parts.append(f"Recorded {product['price_observation_date']}")
+        if product.get("mrp_inr") is not None:
+            mrp = f"Manufacturer MRP {format_inr(product['mrp_inr'])}"
+            if price_type == "MRP":
+                parts.insert(0, mrp)
+            else:
+                parts.append(mrp)
+        parts.append("Current price and availability unverified")
+        return " · ".join(parts)
+
     if _is_missing(val):
         return "Price unavailable" if key == "price" else "Not specified"
 
@@ -99,6 +119,12 @@ def _format_value(
         return "Yes" if val else "No"
 
     if field.get("format") == "currency":
+        if product and product.get("is_demo") is False:
+            ptype = product.get("price_type")
+            if ptype == "MRP":
+                return f"{format_inr(val)} (MRP)"
+            if ptype == "current_offer":
+                return f"{format_inr(val)} (Observed offer)"
         return format_inr(val)
 
     if key == "storage_gb" and isinstance(val, (int, float)) and val >= 1024:
@@ -427,6 +453,8 @@ def _value_summary(
     a_wins: List[str],
     b_wins: List[str],
 ) -> str:
+    if prod_a.get("is_preview_only") or prod_b.get("is_preview_only"):
+        return "Compare the recorded prices below. Current price and availability are unverified."
     pa, pb = prod_a.get("price"), prod_b.get("price")
     if not isinstance(pa, (int, float)) or not isinstance(pb, (int, float)) or pa <= 0 or pb <= 0:
         return "Sample pricing is incomplete for one or both models, so value cannot be compared reliably."
@@ -549,7 +577,11 @@ def _buyer_guidance(
 ) -> str:
     """Summarize what kind of buyer each product fits best, strictly from recorded facts."""
     reasons: List[str] = []
-    if prod.get("price") and other.get("price") and prod["price"] < other["price"] - max(1500, int(other["price"] * 0.04)):
+    if (
+        not (prod.get("is_preview_only") or other.get("is_preview_only"))
+        and prod.get("price") and other.get("price")
+        and prod["price"] < other["price"] - max(1500, int(other["price"] * 0.04))
+    ):
         reasons.append(f"lower cost (saves {format_inr(other['price'] - prod['price'])})")
 
     for win in own_wins[:3]:
@@ -611,7 +643,10 @@ def _build_buying_verdict(
     usage = answers.get("usage", "")
     priority = answers.get("priority", "")
     price_a, price_b = prod_a.get("price"), prod_b.get("price")
-    both_priced = price_a is not None and price_b is not None and price_a > 0 and price_b > 0
+    both_priced = (
+        not (prod_a.get("is_preview_only") or prod_b.get("is_preview_only"))
+        and price_a is not None and price_b is not None and price_a > 0 and price_b > 0
+    )
     price_diff = abs(price_a - price_b) if both_priced else None
 
     a_non_price = [w for w in a_wins if w != "Sample Price"]
@@ -706,6 +741,10 @@ def compare_products(
 
         num_a = _resolve_numeric(prod_a, field)
         num_b = _resolve_numeric(prod_b, field)
+        if key == "price" and (prod_a.get("is_demo") is False or prod_b.get("is_demo") is False):
+            if prod_a.get("is_preview_only") or prod_b.get("is_preview_only") or prod_a.get("price_type") != prod_b.get("price_type"):
+                num_a = None
+                num_b = None
         better_rule = field.get("better", "context")
 
         if better_rule == "context_lower":

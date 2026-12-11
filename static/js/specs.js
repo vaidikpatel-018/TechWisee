@@ -341,14 +341,15 @@ export function getGroupedSpecifications(product) {
       const isInapplicableAudioBattery =
         key === 'battery_hours' &&
         (fieldStates[key] === 'not_applicable' || isWiredOnlyHeadphone(specs, product) || isAcPoweredSpeaker(specs, product));
+      const isExternalMissing = product.is_demo === false && fieldStates[key] === 'missing';
 
-      if (hasRawVal || isInapplicableAudioBattery) {
+      if (hasRawVal || isInapplicableAudioBattery || isExternalMissing) {
         usedKeys.add(key);
         const rawVal = hasRawVal ? specs[key] : null;
         items.push({
           key,
           label: humanizeSpecKey(key, specs, product),
-          value: formatSpecValue(key, rawVal, specs, false, product),
+          value: isExternalMissing && !hasRawVal ? 'Not specified' : formatSpecValue(key, rawVal, specs, false, product),
           raw: rawVal,
         });
       }

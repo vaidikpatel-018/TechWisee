@@ -1,0 +1,17 @@
+{
+  "TW-IN-MIC-DC066F10": {
+    "model_number": "SM58-LC",
+    "configuration": "SM58-LC / India listing",
+    "exact_identity": "SM58-LC / SM58-LC / India listing",
+    "title": "Shure SM58-1708032215.jpg",
+    "author": "Autom",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Shure_SM58-1708032215.jpg",
+    "original_url": "https://upload.wikimedia.org/wikipedia/commons/a/a0/Shure_SM58-1708032215.jpg",
+    "license": "CC BY-SA 4.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "identity_evidence": "https://content-files.shure.com/KnowledgeBaseFiles/cjrhnpk380syn0189omkw3mwc/1981_20Microphone_20and_20Circuitry_20Products.pdf#page=12",
+    "caption": "Shure SM58 microphone. The SM58-LC configuration ships without a cable.",
+    "changes": "Unmodified original",
+    "sha256": "5392f865bd4d8fec4611e2fe7094e75905c4dce07a9803138ef30a0c089df3bb"
+  }
+}

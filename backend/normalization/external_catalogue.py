@@ -185,6 +185,13 @@ def _map_candidate(entry, policies):
         "default_recommendation": {"evidence_coverage": assessment["evidence_coverage"],
                                    "eligible": not blockers and assessment["evidence_eligible"]},
     }
+    market_keys = (
+        "original_product_id", "retailer_sku", "price", "price_type", "mrp_inr",
+        "price_observation_date", "price_source_id", "price_retailer", "price_url",
+        "price_conditionality", "price_evidence_tier", "availability", "availability_checked",
+    )
+    if any(key in entry for key in ("original_product_id", "price_observation_date", "price_evidence_tier", "availability")):
+        snapshot["market_observation"] = {key: entry.get(key) for key in market_keys if key in entry}
     for projection, exact in ((projected, retail_exact), (visible, visible_retail)):
         projection["variant_identity_status"] = (
             "verified_exact_variant" if exact else "provisional_spec_match" if verified else "ambiguous"

@@ -34,6 +34,17 @@ SUGGESTED_QUERIES: List[Dict[str, str]] = [
     {"query": "Camera", "label": "Mirrorless Cameras"},
 ]
 
+PREVIEW_SUGGESTED_QUERIES: List[Dict[str, str]] = [
+    {"query": "Galaxy A56", "label": "Galaxy A56"},
+    {"query": "IdeaPad Slim 5", "label": "IdeaPad Slim 5"},
+    {"query": "Canon EOS R50", "label": "Canon EOS R50"},
+    {"query": "WH-CH720N", "label": "WH-CH720N"},
+    {"query": "Logitech G502", "label": "Logitech G502"},
+    {"query": "JBL Flip 7", "label": "JBL Flip 7"},
+    {"query": "Sony DualSense", "label": "Sony DualSense"},
+    {"query": "Camera", "label": "Cameras"},
+]
+
 CATEGORY_ALIASES: Dict[str, str] = {
     "laptop": "laptops",
     "laptops": "laptops",
@@ -295,6 +306,8 @@ def search_catalog(
     prod_meta = repos.products.get_metadata()
     is_demo = bool(prod_meta.get("is_demo_data", True))
     data_origin = prod_meta.get("data_origin", "demo")
+    is_preview = bool(prod_meta.get("preview_mode", False))
+    suggestions = PREVIEW_SUGGESTED_QUERIES if is_preview else SUGGESTED_QUERIES
 
     q = (query or "").strip()
     valid_category = bool(category_id and category_id in CATEGORIES)
@@ -305,15 +318,16 @@ def search_catalog(
     )
 
     if not q:
+        browse_limit = 24 if (is_preview and valid_category) else 12
         popular = sorted(pool, key=lambda p: (
             _descending_number(p.get("rating")), _descending_number(p.get("review_count")),
-        ))[:12]
+        ))[:browse_limit]
         offer_map = (
             repos.offers.get_offers_by_product_ids([p["id"] for p in popular])
             if popular
             else {}
         )
-        return {
+        payload = {
             "query": "",
             "exact_matches": [_with_search_meta(p, "popular", offer_map.get(p["id"])) for p in popular],
             "similar_in_category": [],
@@ -337,11 +351,15 @@ def search_catalog(
                     "cta_label": "Find My Match",
                 }
             ),
-            "suggested_queries": SUGGESTED_QUERIES,
+            "suggested_queries": suggestions,
             "total_matches": len(popular),
             "is_demo_data": is_demo,
             "data_origin": data_origin,
         }
+        if is_preview:
+            payload["preview_mode"] = True
+            payload["preview_label"] = prod_meta.get("preview_label")
+        return payload
 
     scored_items: List[Tuple[float, str, Optional[str], Dict[str, Any]]] = []
     score_product = _query_scorer(q)
@@ -458,7 +476,7 @@ def search_catalog(
         }
     )
 
-    return {
+    payload = {
         "query": q,
         "exact_matches": exact_matches,
         "similar_in_category": similar_in_category,
@@ -466,8 +484,12 @@ def search_catalog(
         "primary_category": primary_cat_id,
         "did_you_mean": did_you_mean,
         "personalization_prompt": personalization_prompt,
-        "suggested_queries": SUGGESTED_QUERIES,
+        "suggested_queries": suggestions,
         "total_matches": len(scored_items),
         "is_demo_data": is_demo,
         "data_origin": data_origin,
     }
+    if is_preview:
+        payload["preview_mode"] = True
+        payload["preview_label"] = prod_meta.get("preview_label")
+    return payload

@@ -16,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from backend.categories.registry import CATEGORIES
 from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
 from backend.data.compat import LEGACY_TO_CANONICAL_KEY_MAP, get_field_state, get_spec_or_eval, is_external_product
-from backend.engine.objective_features import objective_spec, panel_is_oled
+from backend.engine.objective_features import gaming_platform_matches, gpu_dedication_state, objective_spec, panel_is_oled
 from backend.utils import format_inr
 
 
@@ -185,6 +185,13 @@ def _make_capability_constraint(
 
 
 def _dedicated_gpu_from_specs(product: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+    state = gpu_dedication_state(product)
+    if state == "confirmed_true":
+        return "pass", None
+    if state == "confirmed_false":
+        return "fail", "Integrated graphics only"
+    if product.get("data_origin") == "external" or product.get("is_demo") is False:
+        return "unknown", "Dedicated GPU capability unconfirmed"
     if get_field_state(product, "gpu_label") == "present":
         label = str(get_spec_or_eval(product, "gpu_label", "") or "").lower()
         if "integrated" in label:
@@ -374,6 +381,13 @@ def extract_constraints(
                 "relax_hint": "Include DisplayPort/HDMI-only monitors",
                 "eval_fn": eval_usbc,
             })
+        if answers.get("min_refresh_hz") is not None:
+            min_hz = float(answers["min_refresh_hz"])
+            constraints.append(_make_min_numeric_constraint(
+                "refresh_hz", "refresh_hz", f"Refresh rate >= {min_hz:g} Hz",
+                f"Allow monitors below {min_hz:g} Hz",
+                min_hz, " Hz", "Refresh rate",
+            ))
 
     elif category_id == "headphones":
         conn = answers.get("connectivity")
@@ -444,6 +458,95 @@ def extract_constraints(
                 f"Lacks {conn.upper()} output",
                 f"{conn.upper()} compatibility is unconfirmed / unknown",
             ))
+
+    elif category_id == "mice":
+        if answers.get("max_weight_g") is not None:
+            max_w = float(answers["max_weight_g"])
+
+            def eval_max_weight(product: Dict[str, Any], price_info: Dict[str, Any], mw=max_w) -> Tuple[str, Optional[str]]:
+                _ = price_info
+                state, val = evaluate_numeric_spec(product, "weight_g")
+                if state != "present" or val is None:
+                    return "unknown", f"Weight specification is {state} (cannot confirm <= {mw:g} g)"
+                if val <= mw:
+                    return "pass", None
+                return "fail", f"Weighs {val:g} g (exceeds {mw:g} g target)"
+
+            constraints.append({
+                "question_id": "max_weight_g",
+                "field": "weight_g",
+                "label": f"Weight <= {max_w:g} g",
+                "relax_hint": f"Allow mice heavier than {max_w:g} g",
+                "eval_fn": eval_max_weight,
+            })
+
+    elif category_id == "keyboards":
+        if mandatory_flags.get("switch_pref", False) and answers.get("switch_pref") in ("mechanical", "quiet"):
+            wanted = str(answers["switch_pref"])
+
+            def eval_switch(product: Dict[str, Any], price_info: Dict[str, Any], sw_pref=wanted) -> Tuple[str, Optional[str]]:
+                _ = price_info
+                if get_field_state(product, "switch_type") != "present":
+                    return "unknown", "Switch type is unconfirmed"
+                sw = str(get_spec_or_eval(product, "switch_type") or "").lower()
+                is_mech = any(tok in sw for tok in ("mechanical", "optical", "hall", "topre"))
+                if sw_pref == "mechanical":
+                    return ("pass", None) if is_mech else ("fail", f"Uses {get_spec_or_eval(product, 'switch_type')} switches")
+                is_quiet = any(tok in sw for tok in ("scissor", "membrane", "chiclet", "silent"))
+                return ("pass", None) if is_quiet else ("fail", f"Uses {get_spec_or_eval(product, 'switch_type')} switches")
+
+            constraints.append({
+                "question_id": "switch_pref",
+                "field": "switch_type",
+                "label": f"{wanted.title()} switch preference",
+                "relax_hint": "Include other switch technologies",
+                "eval_fn": eval_switch,
+            })
+
+    elif category_id == "gaming":
+        if answers.get("accessory_type") and mandatory_flags.get("accessory_type", True):
+            wanted_type = str(answers["accessory_type"]).strip().lower()
+
+            def eval_acc_type(product: Dict[str, Any], price_info: Dict[str, Any], wt=wanted_type) -> Tuple[str, Optional[str]]:
+                _ = price_info
+                if get_field_state(product, "accessory_type") != "present":
+                    return "unknown", "Accessory type is unconfirmed"
+                raw_t = str(get_spec_or_eval(product, "accessory_type") or "").lower()
+                if wt in ("controller", "gamepad"):
+                    ok = any(tok in raw_t for tok in ("gamepad", "controller"))
+                    return ("pass", None) if ok else ("fail", f"Accessory is {get_spec_or_eval(product, 'accessory_type')}, not a controller")
+                return ("pass", None) if wt in raw_t else ("fail", f"Accessory is {get_spec_or_eval(product, 'accessory_type')}")
+
+            constraints.append({
+                "question_id": "accessory_type",
+                "field": "accessory_type",
+                "label": f"Gear type: {answers['accessory_type']}",
+                "relax_hint": "Include other gaming accessory types",
+                "eval_fn": eval_acc_type,
+            })
+
+        if answers.get("platform") and mandatory_flags.get("platform", True):
+            target_plat = str(answers["platform"]).strip()
+
+            def eval_platform(product: Dict[str, Any], price_info: Dict[str, Any], tp=target_plat) -> Tuple[str, Optional[str]]:
+                _ = price_info
+                if get_field_state(product, "platform") != "present":
+                    return "unknown", f"Platform compatibility with {tp} is unconfirmed"
+                plat_val = str(get_spec_or_eval(product, "platform") or "")
+                matched = gaming_platform_matches(plat_val, tp)
+                if matched is True:
+                    return "pass", None
+                if matched is False:
+                    return "fail", f"Supports {plat_val} (not {tp})"
+                return "unknown", f"Platform compatibility with {tp} is unconfirmed"
+
+            constraints.append({
+                "question_id": "platform",
+                "field": "platform",
+                "label": f"Compatible with {target_plat}",
+                "relax_hint": "Include accessories for other platforms",
+                "eval_fn": eval_platform,
+            })
 
     return constraints
 

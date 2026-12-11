@@ -639,6 +639,84 @@ def parse_refresh_rate(raw: Any) -> Dict[str, Any]:
     return {"refresh_hz": hz, "raw": raw, "status": "present", "issues": []}
 
 
+def parse_megapixels(raw: Any) -> Dict[str, Any]:
+    """Parse camera effective megapixels, preserving valid decimals and integer compatibility."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return {"megapixels": None, "raw": raw, "status": "missing", "issues": []}
+
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = float(raw)
+    elif isinstance(raw, str):
+        cleaned = _clean_text(raw)
+        assert cleaned is not None
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:mp|megapixels?)?", cleaned, flags=re.IGNORECASE)
+        if not m:
+            return {
+                "megapixels": None,
+                "raw": raw,
+                "status": "invalid",
+                "issues": [{"severity": "error", "code": "invalid_megapixels", "message": f"Malformed megapixels value {cleaned!r}"}],
+            }
+        val = float(m.group(1))
+    else:
+        return {
+            "megapixels": None,
+            "raw": raw,
+            "status": "invalid",
+            "issues": [{"severity": "error", "code": "invalid_megapixels", "message": f"Invalid megapixels value {raw!r}"}],
+        }
+
+    if val != val or val in (float("inf"), float("-inf")) or not (8.0 <= val <= 200.0):
+        return {
+            "megapixels": None,
+            "raw": raw,
+            "status": "invalid",
+            "issues": [{"severity": "error", "code": "out_of_range_megapixels", "message": f"Megapixels {val!r} outside valid bounds (8-200 MP)."}],
+        }
+
+    normalized = int(val) if val.is_integer() else round(val, 2)
+    return {"megapixels": normalized, "raw": raw, "status": "present", "issues": []}
+
+
+def parse_watts_rms(raw: Any) -> Dict[str, Any]:
+    """Parse speaker continuous RMS output wattage, preserving valid decimals and integer compatibility."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return {"watts_rms": None, "raw": raw, "status": "missing", "issues": []}
+
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = float(raw)
+    elif isinstance(raw, str):
+        cleaned = _clean_text(raw)
+        assert cleaned is not None
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:w(?:\s*rms)?|watts?(?:\s*rms)?)?", cleaned, flags=re.IGNORECASE)
+        if not m:
+            return {
+                "watts_rms": None,
+                "raw": raw,
+                "status": "invalid",
+                "issues": [{"severity": "error", "code": "invalid_watts_rms", "message": f"Malformed RMS wattage value {cleaned!r}"}],
+            }
+        val = float(m.group(1))
+    else:
+        return {
+            "watts_rms": None,
+            "raw": raw,
+            "status": "invalid",
+            "issues": [{"severity": "error", "code": "invalid_watts_rms", "message": f"Invalid RMS wattage value {raw!r}"}],
+        }
+
+    if not (2.0 <= val <= 2000.0):
+        return {
+            "watts_rms": None,
+            "raw": raw,
+            "status": "invalid",
+            "issues": [{"severity": "error", "code": "out_of_range_watts_rms", "message": f"RMS wattage {val!r} outside valid bounds (2-2000 W RMS)."}],
+        }
+
+    normalized = int(val) if val.is_integer() else round(val, 2)
+    return {"watts_rms": normalized, "raw": raw, "status": "present", "issues": []}
+
+
 def parse_battery(raw: Any) -> Dict[str, Any]:
     cleaned = _clean_text(raw)
     if not cleaned:

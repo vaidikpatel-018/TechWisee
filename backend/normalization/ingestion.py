@@ -18,8 +18,10 @@ from backend.normalization.parsers import (
     normalize_category,
     parse_battery,
     parse_display_resolution,
+    parse_megapixels,
     parse_ram,
     parse_storage,
+    parse_watts_rms,
 )
 from backend.normalization.sources import PERMISSION_USES, ProductSourceAdapter, RawProductRecord, SourcePolicy
 
@@ -82,6 +84,10 @@ def _number(raw: object, field: SpecFieldDef) -> int | float | None:
             value = parser(text)["capacity_gb"]
         elif field.key in {"battery_wh", "battery_mah"}:
             value = parse_battery(text)[field.key]
+        elif field.key == "megapixels":
+            value = parse_megapixels(text)["megapixels"]
+        elif field.key == "watts_rms":
+            value = parse_watts_rms(text)["watts_rms"]
         else:
             unit = re.escape(field.unit) if field.unit else ""
             match = re.fullmatch(rf"(\d+(?:\.\d+)?)(?:\s*{unit})?", text, re.I)
@@ -98,6 +104,8 @@ def _number(raw: object, field: SpecFieldDef) -> int | float | None:
         return None
     if field.data_type == "int":
         return int(value) if value % 1 == 0 else None
+    if field.key in {"megapixels", "watts_rms"} and float(value).is_integer():
+        return int(value)
     return float(value)
 
 

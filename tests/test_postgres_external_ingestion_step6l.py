@@ -362,23 +362,40 @@ class PostgresExternalIngestionStep6LTests(TestCase):
     def test_approved_products_use_public_repositories_and_questionnaire_gates(self):
         strong, = _plan(_record("approved", rich=True, gtin=_barcode(3)))
         sparse, = _plan(_record("sparse"))
-        self.write([strong, sparse])
+        unapproved, = _plan(_record("unapproved-rich", rich=True, gtin=_barcode(4)))
+        self.write([strong, sparse, unapproved])
         self.assertEqual(self.write([strong, sparse], "activate")["activated"], 2)
         self.assertEqual(self.write([strong, sparse], "activate")["unchanged"], 2)
-        products = self.repositories.products.get_by_ids([strong.variant_id, sparse.variant_id])
+        products = self.repositories.products.get_by_ids([strong.variant_id, sparse.variant_id, unapproved.variant_id])
         self.assertEqual(set(products), {strong.variant_id, sparse.variant_id})
         self.assertEqual(products[strong.variant_id]["specification_attribution"]["ram_gb"]["source_id"], NAMESPACE)
         self.assertNotIn(EXTERNAL_CATALOGUE_METADATA, products[strong.variant_id]["migration_meta"])
-        self.assertEqual(self.runtime_repo.get_by_ids([strong.variant_id, sparse.variant_id]), {})
-        answers = {"usage": "programming"}
-        for item, expected, coverage in ((strong, True, .684), (sparse, False, .482)):
+        self.assertEqual(self.runtime_repo.get_by_ids([strong.variant_id, sparse.variant_id, unapproved.variant_id]), {})
+        answers = {"usage": "programming", "priority": "portability"}
+        assessments = {}
+        for item, expected, coverage in ((strong, True, .6867), (sparse, False, .4617)):
             assessment = assess_specification_recommendation(products[item.variant_id], answers, {})
             self.assertEqual(assessment["evidence_eligible"], expected)
             self.assertAlmostEqual(assessment["evidence_coverage"], coverage, places=4)
+            assessments[item.variant_id] = assessment
+        self.assertLess(assessments[sparse.variant_id]["suitability_score"],
+                        assessments[sparse.variant_id]["known_suitability"] * 100)
+        self.assertGreater(assessments[strong.variant_id]["suitability_score"],
+                           assessments[sparse.variant_id]["suitability_score"])
+        unapproved_proj = {
+            "id": unapproved.variant_id, "data_origin": "external", "category": "laptops",
+            "objective_specs": unapproved.public_values["objective_specs"],
+            "capabilities": unapproved.public_values["capabilities"],
+            "spec_field_states": unapproved.public_values["spec_field_states"], "specs": {},
+        }
+        self.assertTrue(assess_specification_recommendation(unapproved_proj, answers, {})["evidence_eligible"])
         result = recommend_products("laptops", answers, {}, limit=50, repositories=self.repositories)
         recommended = {item["id"] for item in result["recommendations"]}
         self.assertIn(strong.variant_id, recommended)
         self.assertNotIn(sparse.variant_id, recommended)
+        self.assertNotIn(unapproved.variant_id, recommended)
+        hard_fail = assess_specification_recommendation(products[strong.variant_id], {**answers, "ram": "32"}, {"ram": True})
+        self.assertFalse(hard_fail["constraints_satisfied"])
         required = recommend_products("laptops", {**answers, "ram": "32"}, {"ram": True}, limit=50,
                                       repositories=self.repositories)
         self.assertNotIn(strong.variant_id, {item["id"] for item in required["recommendations"]})

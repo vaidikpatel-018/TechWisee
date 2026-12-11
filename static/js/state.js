@@ -36,6 +36,8 @@ const defaultState = {
   userAccount: { signedIn: false, name: '', email: '' },
   favorites: [],
   featureErrors: {},
+  previewMode: false,
+  previewLabel: '',
 };
 
 function loadSaved() {
@@ -125,10 +127,44 @@ export function formatINR(amount) {
 }
 
 export function formatProductPrice(product) {
+  if (product.is_preview_only) return formatINR(product.price);
   if (product.is_demo === false) {
     return formatINR(product.price_resolution?.is_verified_offer ? product.effective_price : null);
   }
   return formatINR(product.effective_price ?? product.price);
+}
+
+export function formatExternalPriceNote(product) {
+  if (!product || product.is_demo !== false) return '';
+  if (product.is_preview_only) {
+    const parts = [];
+    const mrpOnly = product.price_type === 'MRP';
+    if (Number.isFinite(product.price)) {
+      const conditional = product.price_conditionality && product.price_conditionality !== 'unconditional';
+      const type = mrpOnly ? 'Manufacturer MRP' : conditional ? 'Conditional offer' : 'Observed selling price';
+      const retailer = product.price_retailer || product.price_source_publisher;
+      const date = product.price_observation_date;
+      parts.push([type, retailer, date && `recorded ${date}`].filter(Boolean).join(' · '));
+    }
+    if (!mrpOnly && Number.isFinite(product.mrp_inr)) parts.push(`Manufacturer MRP ${formatINR(product.mrp_inr)}`);
+    if (mrpOnly || !Number.isFinite(product.price)) parts.push('Selling price unavailable');
+    const stock = { in_stock: 'In stock at observation', out_of_stock: 'Out of stock at observation' }[product.availability];
+    if (stock && product.availability_checked) parts.push(`${stock} (${product.availability_checked})`);
+    parts.push('Current price and availability unverified');
+    return parts.join(' · ');
+  }
+  if (!Number.isFinite(product.price)) {
+    return 'No INR price recorded';
+  }
+  const dateSuffix = product.price_observation_date ? ` (${product.price_observation_date})` : '';
+  if (product.price_type === 'MRP' || product.reference_price_type === 'official_mrp') {
+    return `Manufacturer MRP ${formatINR(product.price)}${dateSuffix} — not a verified selling price`;
+  }
+  if (product.price_type === 'current_offer' || product.reference_price_type === 'observed_offer') {
+    const pub = product.price_source_publisher ? ` on ${product.price_source_publisher}` : '';
+    return `Observed offer ${formatINR(product.price)}${pub}${dateSuffix} — unverified`;
+  }
+  return `Reference price ${formatINR(product.price)}`;
 }
 
 export function sanitizeAnswersForCategory(categoryDetail) {

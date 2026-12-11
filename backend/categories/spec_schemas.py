@@ -174,7 +174,7 @@ _BASELINE_CATEGORY_FIELDS: Dict[str, Tuple[SpecFieldDef, ...]] = {
     ),
     "cameras": (
         SpecFieldDef("sensor_format", "Sensor Format", "str", required=True),
-        SpecFieldDef("megapixels", "Effective Megapixels", "int", unit="MP", required=True, min_val=8, max_val=200),
+        SpecFieldDef("megapixels", "Effective Megapixels", "float", unit="MP", required=True, min_val=8.0, max_val=200.0),
         SpecFieldDef("video_label", "Max Video Capability", "str", required=True),
         SpecFieldDef("ibis_stops", "In-Body Stabilization", "float", unit="stops", required=False, allow_zero=True, min_val=0.0, max_val=10.0),
         SpecFieldDef("weight_g", "Body Weight", "int", unit="g", required=False, min_val=150, max_val=2500),
@@ -207,7 +207,7 @@ _BASELINE_CATEGORY_FIELDS: Dict[str, Tuple[SpecFieldDef, ...]] = {
         SpecFieldDef("mount_style", "Mounting Style", "str", required=False),
     ),
     "mice": (
-        SpecFieldDef("weight_g", "Weight", "int", unit="g", required=True, min_val=25, max_val=250),
+        SpecFieldDef("weight_g", "Weight", "float", unit="g", required=True, min_val=25, max_val=250),
         SpecFieldDef("sensor_dpi", "Max Sensor DPI", "int", unit="DPI", required=False, min_val=400, max_val=50000),
         SpecFieldDef("polling_hz", "Max Polling Rate", "int", unit="Hz", required=True, min_val=90, max_val=8000),
         SpecFieldDef("shape_style", "Shape & Grip", "str", required=True),
@@ -216,7 +216,7 @@ _BASELINE_CATEGORY_FIELDS: Dict[str, Tuple[SpecFieldDef, ...]] = {
     ),
     "speakers": (
         SpecFieldDef("speaker_type", "Speaker Type", "str", required=True),
-        SpecFieldDef("watts_rms", "Output Power", "int", unit="W RMS", required=True, min_val=3, max_val=2000),
+        SpecFieldDef("watts_rms", "Output Power", "float", unit="W RMS", required=True, min_val=2.0, max_val=2000.0),
         SpecFieldDef("connectivity", "Connectivity", "str", required=True),
         SpecFieldDef("frequency_low_hz", "Low-End Frequency", "int", unit="Hz", required=False, min_val=15, max_val=200),
         SpecFieldDef("is_battery_powered", "Battery Powered", "bool", required=True),

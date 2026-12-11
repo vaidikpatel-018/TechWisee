@@ -63,6 +63,8 @@ class InMemoryProductRepository:
         schema_version: str = SCHEMA_VERSION_STEP2B,
         is_demo_data: bool = True,
         available: bool = True,
+        preview_mode: bool = False,
+        preview_label: Optional[str] = None,
     ) -> None:
         self._available = bool(available)
         self._metadata: Dict[str, Any] = {
@@ -72,6 +74,9 @@ class InMemoryProductRepository:
             "schema_version": schema_version,
             "is_demo_data": is_demo_data,
         }
+        if preview_mode:
+            self._metadata["preview_mode"] = True
+            self._metadata["preview_label"] = preview_label or "Private Local Catalogue Preview"
         source_records = CANONICAL_PRODUCTS if products is None else list(products)
         self._ordered_ids: List[str] = []
         self._canonical_by_id: Dict[str, Dict[str, Any]] = {}
@@ -104,6 +109,10 @@ class InMemoryProductRepository:
     def get_metadata(self) -> Dict[str, Any]:
         self._ensure_available()
         return copy.deepcopy(self._metadata)
+
+    @property
+    def is_private_preview(self) -> bool:
+        return bool(self._metadata.get("preview_mode"))
 
     def get_by_id(
         self,
