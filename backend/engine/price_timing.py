@@ -229,8 +229,17 @@ def predict_best_time_to_buy(
         if preloaded_history is None
         else None
     )
+    pub_caps = (product.get("publication") or {}).get("capabilities") or {}
+    history_blocked = (
+        product.get("is_demo") is False
+        and not product.get("is_preview_only")
+        and isinstance(product.get("publication"), dict)
+        and not pub_caps.get("historical_price_display")
+    )
     history = (
-        list(preloaded_history)
+        []
+        if history_blocked
+        else list(preloaded_history)
         if preloaded_history is not None
         else repos.price_history.get_history(product["id"])  # type: ignore[union-attr]
     )
@@ -242,7 +251,7 @@ def predict_best_time_to_buy(
 
     if repos is None:
         repos = resolve_repositories(repositories, history_repo=history_repo)
-    quarantined = repos.price_history.get_quarantined_history(product["id"])
+    quarantined = None if history_blocked else repos.price_history.get_quarantined_history(product["id"])
     quarantine_note = (
         " Existing demo price history for this model is quarantined because its exact variant configuration could not be established."
         if quarantined

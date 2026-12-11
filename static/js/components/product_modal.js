@@ -235,7 +235,9 @@ export function renderProductDetailModalHtml(product) {
 
       ${renderSpecsSection(product, categoryName)}
 
-      <section class="pd-section" aria-label="Strengths and considerations">
+      ${
+        (product.highlights || []).length > 0 || (product.caveats || []).length > 0
+          ? `<section class="pd-section" aria-label="Strengths and considerations">
         <div class="pd-tradeoffs">
           <div class="pd-tradeoff-col pros">
             <h3 class="pd-tradeoff-title">
@@ -261,7 +263,9 @@ export function renderProductDetailModalHtml(product) {
             </ul>
           </div>
         </div>
-      </section>
+      </section>`
+          : ''
+      }
 
       ${product.is_demo === false ? '' : renderVerdictSection(product)}
     </div>

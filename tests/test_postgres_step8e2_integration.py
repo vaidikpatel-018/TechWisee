@@ -239,7 +239,9 @@ class PostgresStep8E2IntegrationTests(TestCase):
             self.assertEqual(session.get(IngestionRun, go4.created_by_run_id).summary_json["objective_specs"]["watts_rms"], 4.2)
 
             ext_ids = [v.id for v in ext_variants]
-            self.assertEqual(session.scalar(select(func.count(FieldProvenance.id)).where(FieldProvenance.variant_id.in_(ext_ids))), 737)
+            expected_prov = sum(len(c.current_evidence) for c in self.candidates)
+            self.assertEqual(expected_prov, 787)
+            self.assertEqual(session.scalar(select(func.count(FieldProvenance.id)).where(FieldProvenance.variant_id.in_(ext_ids))), expected_prov)
             self.assertEqual(session.scalar(select(func.count(QuarantineRecord.id)).where(QuarantineRecord.variant_id.in_(ext_ids))), 7)
             self.assertEqual(session.scalar(select(func.count(RetailerOffer.id)).where(RetailerOffer.variant_id.in_(ext_ids))), 0)
             self.assertEqual(session.scalar(select(func.count(PriceObservation.id)).where(PriceObservation.variant_id.in_(ext_ids))), 0)
@@ -266,7 +268,7 @@ class PostgresStep8E2IntegrationTests(TestCase):
             self.assertTrue(plan["can_rollback"])
             self.assertEqual(plan["eligible_deletions"]["product_variants"], 240)
             self.assertEqual(plan["eligible_deletions"]["quarantine_records"], 7)
-            self.assertEqual(plan["eligible_deletions"]["field_provenance"], 737)
+            self.assertEqual(plan["eligible_deletions"]["field_provenance"], 787)
             self.assertEqual(plan["eligible_deletions"]["product_families"], 240)
             self.assertEqual(plan["eligible_deletions"]["brands"], 19)
             self.assertEqual(plan["eligible_deletions"]["categories"], 0)

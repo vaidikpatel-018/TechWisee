@@ -65,19 +65,34 @@ class InMemoryProductRepository:
         available: bool = True,
         preview_mode: bool = False,
         preview_label: Optional[str] = None,
+        catalogue_mode: str = "default",
     ) -> None:
+        if catalogue_mode not in {"default", "real_only"}:
+            raise InvalidRepositoryQueryError(f"Unsupported catalogue_mode={catalogue_mode!r}.")
         self._available = bool(available)
+        self._catalogue_mode = catalogue_mode
         self._metadata: Dict[str, Any] = {
             "data_source": data_source,
-            "data_origin": data_origin,
+            "data_origin": "external" if catalogue_mode == "real_only" else data_origin,
             "last_updated": last_updated,
             "schema_version": schema_version,
-            "is_demo_data": is_demo_data,
+            "is_demo_data": False if catalogue_mode == "real_only" else is_demo_data,
         }
+        if catalogue_mode == "real_only":
+            self._metadata["catalogue_mode"] = "real_only"
         if preview_mode:
             self._metadata["preview_mode"] = True
             self._metadata["preview_label"] = preview_label or "Private Local Catalogue Preview"
         source_records = CANONICAL_PRODUCTS if products is None else list(products)
+        if catalogue_mode == "real_only":
+            source_records = [
+                rec for rec in source_records
+                if rec.get("is_demo") is False
+                and rec.get("data_origin") == "external"
+                and isinstance(rec.get("publication"), dict)
+                and rec["publication"].get("eligible") is True
+                and (rec["publication"].get("capabilities") or {}).get("search_and_discovery") is True
+            ]
         self._ordered_ids: List[str] = []
         self._canonical_by_id: Dict[str, Dict[str, Any]] = {}
         self._legacy_by_id: Dict[str, Dict[str, Any]] = {}

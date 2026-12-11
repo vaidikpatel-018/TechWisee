@@ -230,7 +230,6 @@ class ExternalIngestionTests(TestCase):
     def test_missing_required_or_pending_rights_allow_staging_only(self):
         for entry, source, blocker in (
             (exact(), policy(display=False), "publication_rights_not_cleared"),
-            (exact(), policy(redistribution=False), "api_redistribution_not_cleared"),
             (exact(battery_wh=None), policy(), "required_spec_without_public_configuration_evidence:battery_wh"),
         ):
             with self.subTest(blocker=blocker):
@@ -241,6 +240,11 @@ class ExternalIngestionTests(TestCase):
                 self.write([item])
                 with self.assertRaisesRegex(ExternalIngestionError, "blocked candidates"):
                     self.write([item], "activate")
+        first_party_only, = mapped(exact(), source=policy(redistribution=False))
+        preview_fp = mapping_preview([first_party_only], [])
+        self.assertEqual((preview_fp["can_stage"], preview_fp["can_activate"]), (1, 1))
+        self.assertTrue(first_party_only.snapshot["publication_capabilities"]["search_and_discovery"])
+        self.assertFalse(first_party_only.snapshot["publication_capabilities"]["third_party_redistribution"])
 
     def test_replaying_revision_is_idempotent_and_updates_preserve_history(self):
         first, = mapped(exact())

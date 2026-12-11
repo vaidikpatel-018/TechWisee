@@ -11,22 +11,30 @@ via SQLAlchemy 2.x parameterized Core/ORM queries bound to `ReadOnlySessionManag
 """
 
 import copy
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
+from backend.categories.registry import CATEGORIES
+from backend.categories.spec_schemas import get_category_schema
 from backend.data.compat import (
-    EXTERNAL_CATALOGUE_METADATA, EXTERNAL_CATALOGUE_PREFIX, EXTERNAL_CATALOGUE_VERSION, SCHEMA_VERSION_STEP2B,
+    EXTERNAL_CAPABILITY_VERSION,
+    EXTERNAL_CATALOGUE_METADATA,
+    EXTERNAL_CATALOGUE_PREFIX,
+    EXTERNAL_CATALOGUE_VERSION,
+    SCHEMA_VERSION_STEP2B,
     build_legacy_specs_view,
+    external_source_key,
 )
 from backend.data.price_radar import RADAR_DISCLOSURE
 from backend.db.eval_policy import assemble_variant_evaluation_payload
 from backend.db.models import (
     Brand,
     DataSource,
+    IngestionRun,
     PriceObservation,
     ProductEvaluation,
     ProductVariant,
@@ -35,6 +43,7 @@ from backend.db.models import (
     RetailerOffer,
 )
 from backend.db.session import ReadOnlySessionManager
+from backend.normalization.sources import check_permission_decisions
 from backend.repositories._validation import (
     parse_date_arg,
     validate_id_sequence,
@@ -52,8 +61,8 @@ _OFFER_QUARANTINE_SCOPES = ("offer", "offer_bundle")
 _HISTORY_QUARANTINE_SCOPE = "price_history_series"
 
 
-def _managed_catalogue_visibility():
-    """The controlled writer needs both the existing active flag and recorded approval."""
+def _managed_catalogue_visibility(catalogue_mode: str = "default"):
+    """Enforce controlled external approval, capability version, active source, and quarantine gates."""
     metadata = ProductVariant.migration_meta[EXTERNAL_CATALOGUE_METADATA]
     source_enabled = select(DataSource.id).where(
         DataSource.id == ProductVariant.primary_source_id, DataSource.is_active.is_(True),
@@ -63,15 +72,348 @@ def _managed_catalogue_visibility():
         QuarantineRecord.entity_scope.in_(("product_variant", "spec_conflict", "ingestion_row")),
         QuarantineRecord.status.in_(_OPEN_QUARANTINE_STATUSES),
     ).correlate(ProductVariant).exists()
-    return or_(~ProductVariant.id.startswith(EXTERNAL_CATALOGUE_PREFIX), and_(
-        ProductVariant.is_active_in_catalog.is_(True), ProductVariant.data_origin == "external",
-        ProductVariant.spec_verification == "verified", metadata["visibility"].as_string() == "approved",
-        metadata["version"].as_string() == EXTERNAL_CATALOGUE_VERSION, source_enabled, ~open_conflict,
-    ))
+    external_approved = and_(
+        ProductVariant.is_active_in_catalog.is_(True),
+        ProductVariant.is_demo.is_(False),
+        ProductVariant.data_origin == "external",
+        ProductVariant.spec_verification == "verified",
+        metadata["visibility"].as_string() == "approved",
+        metadata["version"].as_string() == EXTERNAL_CATALOGUE_VERSION,
+        metadata["capability_version"].as_string() == EXTERNAL_CAPABILITY_VERSION,
+        metadata["listing_capability"].as_string() == "enabled",
+        source_enabled,
+        ~open_conflict,
+    )
+    if catalogue_mode == "real_only":
+        return external_approved
+    return or_(~ProductVariant.id.startswith(EXTERNAL_CATALOGUE_PREFIX), external_approved)
 
 
-def _public_catalogue_variant():
-    return and_(ProductVariant.is_active_in_catalog.is_(True), _managed_catalogue_visibility())
+def _public_catalogue_variant(catalogue_mode: str = "default"):
+    base = and_(ProductVariant.is_active_in_catalog.is_(True), _managed_catalogue_visibility(catalogue_mode))
+    if catalogue_mode == "real_only":
+        return and_(base, ProductVariant.is_demo.is_(False), ProductVariant.data_origin == "external")
+    return base
+
+
+def _is_expired_timestamp(raw_ts: Any, now: datetime) -> bool:
+    if not raw_ts:
+        return False
+    try:
+        parsed = datetime.fromisoformat(str(raw_ts))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        return True
+    return parsed <= now
+
+
+_IDENTITY_FIELD_KEYS = frozenset({
+    "category", "brand", "model", "mpn", "gtin", "region_code", "product_family", "manufacturer_model",
+})
+_COMMERCIAL_CAPABILITY_KEYS = (
+    "verified_current_prices",
+    "retailer_offer_matching",
+    "retailer_purchase_links",
+    "verified_budget_recommendations",
+    "historical_price_display",
+    "price_movement_tracking",
+)
+
+
+def _evaluate_runtime_capabilities(
+    managed: Dict[str, Any],
+    *,
+    variant: Optional[ProductVariant] = None,
+    auth_summary: Optional[Dict[str, Any]] = None,
+    active_source_keys: Optional[set[str]] = None,
+    now: Optional[datetime] = None,
+) -> Optional[Tuple[Dict[str, bool], Optional[List[str]]]]:
+    """Validate cached capabilities AND authoritative IngestionRun permissions live."""
+    if (
+        managed.get("version") != EXTERNAL_CATALOGUE_VERSION
+        or managed.get("capability_version") != EXTERNAL_CAPABILITY_VERSION
+        or managed.get("visibility") != "approved"
+        or managed.get("listing_capability") != "enabled"
+    ):
+        return None
+    raw_caps = managed.get("capabilities")
+    if not isinstance(raw_caps, dict):
+        return None
+    effective = {str(k): bool(v) for k, v in raw_caps.items()}
+    if not (effective.get("search_and_discovery") and effective.get("product_detail")):
+        return None
+    ref_now = now or datetime.now(timezone.utc)
+    exps = managed.get("capability_expirations") or {}
+    if isinstance(exps, dict):
+        if _is_expired_timestamp(exps.get("listing"), ref_now):
+            return None
+        if _is_expired_timestamp(exps.get("third_party_redistribution"), ref_now):
+            effective["third_party_redistribution"] = False
+        if _is_expired_timestamp(exps.get("commercial_offers"), ref_now):
+            for key in _COMMERCIAL_CAPABILITY_KEYS:
+                effective[key] = False
+        if _is_expired_timestamp(exps.get("product_image"), ref_now):
+            effective["product_image"] = False
+        if _is_expired_timestamp(exps.get("editorial_evaluations"), ref_now):
+            effective["editorial_evaluations"] = False
+    if active_source_keys is not None:
+        attributions = managed.get("public_attribution") or {}
+        if not isinstance(attributions, dict) or not attributions:
+            return None
+        required_keys = {
+            external_source_key(str(item["source_id"]))
+            for item in attributions.values()
+            if isinstance(item, dict) and item.get("source_id")
+        }
+        if not required_keys or not required_keys <= active_source_keys:
+            return None
+
+    permitted_list = list(managed["permitted_public_fields"]) if isinstance(managed.get("permitted_public_fields"), list) else None
+    if auth_summary is None:
+        return effective, permitted_list
+
+    # Re-evaluate against the authoritative staging IngestionRun summary_json
+    if (
+        auth_summary.get("version") != EXTERNAL_CATALOGUE_VERSION
+        or auth_summary.get("capability_version") != EXTERNAL_CAPABILITY_VERSION
+        or auth_summary.get("public_activation_blockers")
+        or auth_summary.get("quarantine")
+    ):
+        return None
+    auth_caps = auth_summary.get("publication_capabilities")
+    if not isinstance(auth_caps, dict) or not (auth_caps.get("search_and_discovery") and auth_caps.get("product_detail")):
+        return None
+    for key in list(effective):
+        effective[key] = bool(effective[key] and auth_caps.get(key, False))
+    for key, val in auth_caps.items():
+        if key not in effective:
+            effective[key] = False
+    auth_elig = auth_summary.get("capabilities") or {}
+    if isinstance(auth_elig, dict):
+        if auth_elig.get("specification_comparison", {}).get("eligible") is False:
+            effective["specification_comparison"] = False
+        if auth_elig.get("personalized_recommendations", {}).get("eligible") is False:
+            effective["personalized_recommendations"] = False
+            effective["verified_budget_recommendations"] = False
+
+    auth_perms = auth_summary.get("source_permissions") or {}
+    attributions = managed.get("public_attribution") or {}
+    if not isinstance(auth_perms, dict) or not isinstance(attributions, dict) or not attributions:
+        return None
+
+    cat_id = variant.category_id if variant is not None else (auth_summary.get("identity") or {}).get("category")
+    required_set = set(get_category_schema(cat_id, external=True).required_keys()) if cat_id else set()
+    defining_fields = (
+        set((auth_summary.get("configuration") or {}).get("defining_fields") or ())
+        | {"category", "brand", "model", "region_code"}
+    )
+    core_required = defining_fields | required_set
+    auth_permitted = auth_summary.get("permitted_public_fields")
+    auth_permitted_set = set(auth_permitted) if isinstance(auth_permitted, list) else None
+    cached_permitted_set = set(permitted_list) if permitted_list is not None else None
+
+    def _scope_for(field_key: str) -> tuple[str, ...]:
+        if field_key in _IDENTITY_FIELD_KEYS:
+            return ("identity",)
+        return ("objective_specs", "required_specs" if field_key in core_required else "optional_specs")
+
+    surviving: set[str] = set()
+    for field_key, attr in attributions.items():
+        if not isinstance(attr, dict) or not attr.get("source_id"):
+            continue
+        if cached_permitted_set is not None and field_key not in cached_permitted_set:
+            continue
+        if auth_permitted_set is not None and field_key not in auth_permitted_set:
+            continue
+        decisions = (auth_perms.get(attr["source_id"]) or {}).get("decisions") or {}
+        tags = _scope_for(field_key)
+        if (
+            check_permission_decisions(decisions, "factual_spec_citation", field=field_key, scope_tags=tags, at=ref_now)
+            and check_permission_decisions(decisions, "first_party_catalog_display", field=field_key, scope_tags=tags, at=ref_now)
+        ):
+            surviving.add(field_key)
+        elif field_key in core_required:
+            return None
+    if not (core_required <= surviving):
+        return None
+
+    # Check if revoking optional fields reduces weighted evidence below 0.50
+    if variant is not None and effective.get("personalized_recommendations"):
+        if surviving != set(attributions.keys()):
+            from backend.engine.recommender import assess_specification_recommendation
+
+            kept_specs = {k: v for k, v in (variant.objective_specs or {}).items() if k in surviving}
+            kept_states = {
+                k: (st if (st != "present" or k in kept_specs) else "missing")
+                for k, st in (variant.spec_field_states or {}).items()
+            }
+            re_assess = assess_specification_recommendation({
+                "category": variant.category_id,
+                "brand": "",
+                "is_demo": False,
+                "objective_specs": kept_specs,
+                "spec_field_states": kept_states,
+            }, {}, {})
+            if not re_assess.get("evidence_eligible"):
+                effective["personalized_recommendations"] = False
+                effective["verified_budget_recommendations"] = False
+
+    if effective.get("third_party_redistribution"):
+        if not surviving or not all(
+            check_permission_decisions(
+                (auth_perms.get((attributions.get(fk) or {}).get("source_id")) or {}).get("decisions") or {},
+                "third_party_redistribution",
+                field=fk,
+                scope_tags=_scope_for(fk),
+                at=ref_now,
+            )
+            for fk in surviving
+        ):
+            effective["third_party_redistribution"] = False
+
+    cap_sources = auth_summary.get("capability_source_ids") or managed.get("capability_source_ids") or {}
+    if any(effective.get(k) for k in _COMMERCIAL_CAPABILITY_KEYS):
+        c_sids = cap_sources.get("commercial_offers") if isinstance(cap_sources, dict) else None
+        if isinstance(c_sids, list) and c_sids:
+            c_ok = all(
+                check_permission_decisions(
+                    (auth_perms.get(sid) or {}).get("decisions") or {},
+                    "commercial_offers",
+                    scope_tags=("commercial_offers",),
+                    at=ref_now,
+                )
+                for sid in c_sids
+            )
+        else:
+            c_ok = any(
+                check_permission_decisions(
+                    (pol or {}).get("decisions") or {},
+                    "commercial_offers",
+                    scope_tags=("commercial_offers",),
+                    at=ref_now,
+                )
+                for pol in auth_perms.values()
+                if isinstance(pol, dict)
+            )
+        if not c_ok:
+            for key in _COMMERCIAL_CAPABILITY_KEYS:
+                effective[key] = False
+
+    for cap_name, perm_use, tag in (
+        ("product_image", "media", "media"),
+        ("editorial_evaluations", "editorial_content", "editorial"),
+    ):
+        if effective.get(cap_name):
+            m_sids = cap_sources.get(perm_use) if isinstance(cap_sources, dict) else None
+            if isinstance(m_sids, list) and m_sids:
+                m_ok = all(
+                    check_permission_decisions(
+                        (auth_perms.get(sid) or {}).get("decisions") or {},
+                        perm_use,
+                        scope_tags=(tag,),
+                        at=ref_now,
+                    )
+                    for sid in m_sids
+                )
+            else:
+                m_ok = any(
+                    check_permission_decisions(
+                        (pol or {}).get("decisions") or {},
+                        perm_use,
+                        scope_tags=(tag,),
+                        at=ref_now,
+                    )
+                    for pol in auth_perms.values()
+                    if isinstance(pol, dict)
+                )
+            if not m_ok:
+                effective[cap_name] = False
+
+    return effective, sorted(surviving)
+
+
+def _resolve_effective_capabilities_map(
+    session: Session,
+    variants: Sequence[ProductVariant],
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Optional[Tuple[Dict[str, bool], Optional[List[str]]]]]:
+    managed_variants: List[Tuple[ProductVariant, Any]] = []
+    source_keys_needed: set[str] = set()
+    stage_run_ids: set[int] = set()
+    stage_keys_fallback: set[str] = set()
+    for variant in variants:
+        meta = variant.migration_meta or {}
+        managed = meta.get(EXTERNAL_CATALOGUE_METADATA)
+        if managed is not None or variant.id.startswith(EXTERNAL_CATALOGUE_PREFIX):
+            managed_variants.append((variant, managed))
+            if isinstance(managed, dict):
+                attrs = managed.get("public_attribution") or {}
+                if isinstance(attrs, dict):
+                    for item in attrs.values():
+                        if isinstance(item, dict) and item.get("source_id"):
+                            source_keys_needed.add(external_source_key(str(item["source_id"])))
+                if managed.get("stage_run_id") is not None:
+                    stage_run_ids.add(int(managed["stage_run_id"]))
+                elif managed.get("stage_key"):
+                    stage_keys_fallback.add(str(managed["stage_key"]))
+    if not managed_variants:
+        return {}
+
+    active_keys: set[str] = set()
+    if source_keys_needed:
+        active_keys = set(session.scalars(select(DataSource.source_key).where(
+            DataSource.source_key.in_(sorted(source_keys_needed)),
+            DataSource.is_active.is_(True),
+        )))
+
+    runs_by_id: Dict[int, IngestionRun] = {}
+    runs_by_stage_key: Dict[str, IngestionRun] = {}
+    run_filters = []
+    if stage_run_ids:
+        run_filters.append(IngestionRun.id.in_(sorted(stage_run_ids)))
+    for sk in sorted(stage_keys_fallback):
+        run_filters.append(IngestionRun.run_key == sk)
+        run_filters.append(IngestionRun.run_key.startswith(f"{sk}:r", autoescape=True))
+    if run_filters:
+        run_rows = session.scalars(
+            select(IngestionRun)
+            .where(
+                IngestionRun.run_type == "catalog_sync",
+                IngestionRun.status.in_(("completed", "completed_with_warnings")),
+                or_(*run_filters),
+            )
+            .order_by(IngestionRun.id.asc())
+        ).all()
+        for rr in run_rows:
+            runs_by_id[rr.id] = rr
+            base_sk = rr.run_key.split(":r", 1)[0]
+            runs_by_stage_key[base_sk] = rr
+
+    ref_now = now or datetime.now(timezone.utc)
+    resolved: Dict[str, Optional[Tuple[Dict[str, bool], Optional[List[str]]]]] = {}
+    for variant, managed in managed_variants:
+        if not isinstance(managed, dict):
+            resolved[variant.id] = None
+            continue
+        if managed.get("stage_run_id") is not None:
+            auth_run = runs_by_id.get(int(managed["stage_run_id"]))
+        elif managed.get("stage_key"):
+            auth_run = runs_by_stage_key.get(str(managed["stage_key"]))
+        else:
+            auth_run = None
+        if auth_run is None or not isinstance(auth_run.summary_json, dict):
+            resolved[variant.id] = None
+            continue
+        resolved[variant.id] = _evaluate_runtime_capabilities(
+            managed,
+            variant=variant,
+            auth_summary=auth_run.summary_json,
+            active_source_keys=active_keys,
+            now=ref_now,
+        )
+    return resolved
 
 
 def _decimal_to_number(value: Optional[Decimal]) -> Optional[Union[int, float]]:
@@ -129,6 +471,7 @@ def _serialize_variant_row(
     eval_rows: Sequence[Dict[str, Any]],
     *,
     include_legacy_specs: bool,
+    effective_state: Optional[Tuple[Dict[str, bool], Optional[List[str]]]] = None,
 ) -> Dict[str, Any]:
     ref_price = _decimal_to_number(variant.reference_price_amount)
     rating_val = float(variant.rating) if variant.rating is not None else None
@@ -187,19 +530,104 @@ def _serialize_variant_row(
         "migration_meta": copy.deepcopy(variant.migration_meta),
     }
     managed = record["migration_meta"].pop(EXTERNAL_CATALOGUE_METADATA, None)
-    if managed is not None and variant.id.startswith(EXTERNAL_CATALOGUE_PREFIX):
-        record["specification_attribution"] = copy.deepcopy(managed["public_attribution"])
-        record["publication"] = {"eligible": True, "output_licence": managed["output_licence"]}
+    if managed is not None or variant.id.startswith(EXTERNAL_CATALOGUE_PREFIX):
+        state = effective_state
+        if state is None and isinstance(managed, dict):
+            state = _evaluate_runtime_capabilities(managed, variant=variant)
+        if not isinstance(managed, dict) or state is None:
+            record["objective_specs"] = {}
+            record["capabilities"] = {}
+            record["spec_field_states"] = {}
+            record["price"] = None
+            record["reference_price_inr"] = None
+            record["purchase_url"] = None
+            record["rating"] = None
+            record["review_count"] = None
+            record["highlights"] = []
+            record["caveats"] = []
+            record["image"] = CATEGORIES.get(variant.category_id, {}).get("image") or "/static/images/placeholder-product.svg"
+            record["publication"] = {"eligible": False, "capabilities": {}}
+        else:
+            caps, permitted = state
+            if isinstance(permitted, list):
+                allowed_set = set(permitted)
+                record["objective_specs"] = {
+                    k: v for k, v in record["objective_specs"].items() if k in allowed_set
+                }
+                for key, st in list(record["spec_field_states"].items()):
+                    if st == "present" and key not in record["objective_specs"]:
+                        record["spec_field_states"][key] = "missing"
+                record["capabilities"] = {
+                    k: v for k, v in record["capabilities"].items() if k in record["objective_specs"]
+                }
+                attrs = copy.deepcopy(managed.get("public_attribution") or {})
+                record["specification_attribution"] = {k: v for k, v in attrs.items() if k in allowed_set}
+            else:
+                record["specification_attribution"] = copy.deepcopy(managed.get("public_attribution") or {})
+            if not caps.get("verified_current_prices"):
+                record["price"] = None
+                record["reference_price_inr"] = None
+                record["reference_price_type"] = "missing"
+                record["reference_price_verification"] = "unverified"
+                record["trust"]["reference_price_type"] = "missing"
+                record["trust"]["reference_price_verification"] = "unverified"
+            if not caps.get("retailer_purchase_links"):
+                record["purchase_url"] = None
+            if not caps.get("product_image"):
+                record["image"] = CATEGORIES.get(variant.category_id, {}).get("image") or "/static/images/placeholder-product.svg"
+            if not caps.get("editorial_evaluations"):
+                record["rating"] = None
+                record["review_count"] = None
+                record["highlights"] = []
+                record["caveats"] = []
+                record["description"] = record["description"] or f"{brand_name} {variant.model}"
+                record["evaluations"] = {
+                    "scoring_version": variant.schema_version,
+                    "scores": {},
+                    "metrics": {},
+                    "has_verified_independent_metrics": False,
+                }
+            record["publication"] = {
+                "eligible": True,
+                "output_licence": managed.get("output_licence"),
+                "capability_version": EXTERNAL_CAPABILITY_VERSION,
+                "capabilities": copy.deepcopy(caps),
+            }
     if include_legacy_specs:
         record["specs"] = build_legacy_specs_view(record)
     return record
 
 
+def _validate_catalogue_mode(catalogue_mode: str) -> str:
+    if catalogue_mode not in {"default", "real_only"}:
+        raise InvalidRepositoryQueryError(f"Unsupported catalogue_mode={catalogue_mode!r}.")
+    return catalogue_mode
+
+
+def _revoked_external_variant_ids(session: Session, catalogue_mode: str) -> set[str]:
+    candidates = session.scalars(
+        select(ProductVariant).where(
+            _public_catalogue_variant(catalogue_mode),
+            ProductVariant.id.startswith(EXTERNAL_CATALOGUE_PREFIX),
+        )
+    ).all()
+    if not candidates:
+        return set()
+    caps_map = _resolve_effective_capabilities_map(session, candidates)
+    return {vid for vid, caps in caps_map.items() if caps is None}
+
+
 class PostgreSQLProductRepository:
     """PostgreSQL implementation of `ProductRepository` backed by read-only snapshot sessions."""
 
-    def __init__(self, session_manager: ReadOnlySessionManager) -> None:
+    def __init__(
+        self,
+        session_manager: ReadOnlySessionManager,
+        *,
+        catalogue_mode: str = "default",
+    ) -> None:
         self._sessions = session_manager
+        self._catalogue_mode = _validate_catalogue_mode(catalogue_mode)
 
     @property
     def session_manager(self) -> ReadOnlySessionManager:
@@ -207,6 +635,10 @@ class PostgreSQLProductRepository:
 
     def get_metadata(self) -> Dict[str, Any]:
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
             agg = session.execute(
                 select(
                     func.count(ProductVariant.id).label("cnt"),
@@ -215,38 +647,48 @@ class PostgreSQLProductRepository:
                     func.bool_or(ProductVariant.is_demo).label("any_demo"),
                     func.min(ProductVariant.schema_version).label("min_schema"),
                     func.max(ProductVariant.schema_version).label("max_schema"),
-                ).where(_public_catalogue_variant())
+                ).where(clause)
             ).one()
 
             total = int(agg.cnt or 0)
             if total == 0:
-                return {
-                    "data_source": "PostgreSQL Product Catalog",
+                meta = {
+                    "data_source": (
+                        "Approved Real Product Catalog"
+                        if self._catalogue_mode == "real_only"
+                        else "PostgreSQL Product Catalog"
+                    ),
                     "data_origin": "external",
                     "last_updated": None,
                     "schema_version": SCHEMA_VERSION_STEP2B,
                     "is_demo_data": False,
                 }
+                if self._catalogue_mode == "real_only":
+                    meta["catalogue_mode"] = "real_only"
+                return meta
 
-            all_demo = bool(agg.all_demo)
-            any_demo = bool(agg.any_demo)
+            all_demo = False if self._catalogue_mode == "real_only" else bool(agg.all_demo)
+            any_demo = False if self._catalogue_mode == "real_only" else bool(agg.any_demo)
             src_row = session.execute(
                 select(DataSource.display_name, func.count(ProductVariant.id).label("c"))
                 .join(ProductVariant, ProductVariant.primary_source_id == DataSource.id)
-                .where(_public_catalogue_variant())
+                .where(clause)
                 .group_by(DataSource.id, DataSource.display_name)
                 .order_by(func.count(ProductVariant.id).desc(), DataSource.id.asc())
                 .limit(1)
             ).first()
 
             data_origin = "demo" if all_demo else ("external" if not any_demo else "mixed")
-            return {
+            meta = {
                 "data_source": src_row.display_name if src_row else "PostgreSQL Product Catalog",
                 "data_origin": data_origin,
                 "last_updated": agg.max_updated.isoformat() if agg.max_updated is not None else None,
                 "schema_version": agg.max_schema or SCHEMA_VERSION_STEP2B,
                 "is_demo_data": all_demo,
             }
+            if self._catalogue_mode == "real_only":
+                meta["catalogue_mode"] = "real_only"
+            return meta
 
     def _serialize_rows(
         self,
@@ -257,7 +699,16 @@ class PostgreSQLProductRepository:
     ) -> List[Dict[str, Any]]:
         if not rows:
             return []
-        pids = [v.id for v, _, _ in rows]
+        variants = [v for v, _, _ in rows]
+        caps_map = _resolve_effective_capabilities_map(session, variants)
+        visible_rows = [
+            (variant, brand_name, source_name)
+            for variant, brand_name, source_name in rows
+            if variant.id not in caps_map or caps_map[variant.id] is not None
+        ]
+        if not visible_rows:
+            return []
+        pids = [v.id for v, _, _ in visible_rows]
         eval_map = _fetch_evaluations_by_variants(session, pids)
         return [
             _serialize_variant_row(
@@ -266,8 +717,9 @@ class PostgreSQLProductRepository:
                 source_name,
                 eval_map.get(variant.id, ()),
                 include_legacy_specs=include_legacy_specs,
+                effective_state=caps_map.get(variant.id),
             )
-            for variant, brand_name, source_name in rows
+            for variant, brand_name, source_name in visible_rows
         ]
 
     def get_by_id(
@@ -284,14 +736,15 @@ class PostgreSQLProductRepository:
                 .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
                 .where(
                     ProductVariant.id == pid,
-                    _public_catalogue_variant(),
+                    _public_catalogue_variant(self._catalogue_mode),
                 )
             ).first()
             if row is None:
                 return None
-            return self._serialize_rows(
+            items = self._serialize_rows(
                 session, [(row[0], row[1], row[2])], include_legacy_specs=include_legacy_specs
-            )[0]
+            )
+            return items[0] if items else None
 
     def get_by_ids(
         self,
@@ -309,7 +762,7 @@ class PostgreSQLProductRepository:
                 .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
                 .where(
                     ProductVariant.id.in_(cleaned),
-                    _public_catalogue_variant(),
+                    _public_catalogue_variant(self._catalogue_mode),
                 )
             ).all()
             by_id = {
@@ -340,7 +793,7 @@ class PostgreSQLProductRepository:
             .join(Brand, ProductVariant.brand_id == Brand.id)
             .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
             .where(
-                _public_catalogue_variant(),
+                _public_catalogue_variant(self._catalogue_mode),
                 ProductVariant.category_id == cat,
             )
         )
@@ -387,7 +840,7 @@ class PostgreSQLProductRepository:
             select(ProductVariant, Brand.canonical_name, DataSource.display_name)
             .join(Brand, ProductVariant.brand_id == Brand.id)
             .join(DataSource, ProductVariant.primary_source_id == DataSource.id)
-            .where(_public_catalogue_variant())
+            .where(_public_catalogue_variant(self._catalogue_mode))
         )
         if cats is not None:
             stmt = stmt.where(ProductVariant.category_id.in_(cats))
@@ -424,47 +877,53 @@ class PostgreSQLProductRepository:
         clean_price = validate_max_price(max_price)
         brand_low = validate_optional_string_filter(brand, "brand")
 
-        stmt = select(func.count(ProductVariant.id)).where(
-            _public_catalogue_variant()
-        )
-        if cat is not None:
-            stmt = stmt.where(ProductVariant.category_id == cat)
-        if brand_low is not None:
-            stmt = stmt.join(Brand, ProductVariant.brand_id == Brand.id).where(
-                Brand.normalized_name == brand_low
-            )
-        if clean_price is not None:
-            stmt = stmt.where(
-                ProductVariant.reference_price_amount.is_not(None),
-                ProductVariant.reference_price_amount <= clean_price,
-            )
-
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = select(func.count(ProductVariant.id)).where(clause)
+            if cat is not None:
+                stmt = stmt.where(ProductVariant.category_id == cat)
+            if brand_low is not None:
+                stmt = stmt.join(Brand, ProductVariant.brand_id == Brand.id).where(
+                    Brand.normalized_name == brand_low
+                )
+            if clean_price is not None:
+                stmt = stmt.where(
+                    ProductVariant.reference_price_amount.is_not(None),
+                    ProductVariant.reference_price_amount <= clean_price,
+                )
             return int(session.execute(stmt).scalar_one() or 0)
 
     def get_category_counts(self) -> Dict[str, int]:
-        stmt = (
-            select(ProductVariant.category_id, func.count(ProductVariant.id))
-            .where(_public_catalogue_variant())
-            .group_by(ProductVariant.category_id)
-            .order_by(ProductVariant.category_id.asc())
-        )
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = (
+                select(ProductVariant.category_id, func.count(ProductVariant.id))
+                .where(clause)
+                .group_by(ProductVariant.category_id)
+                .order_by(ProductVariant.category_id.asc())
+            )
             return {row[0]: int(row[1]) for row in session.execute(stmt).all()}
 
     def get_brands_by_category(self, category_id: str) -> List[str]:
         cat = validate_non_empty_id(category_id, label="category_id")
         name = Brand.canonical_name.collate("C")
-        stmt = (
-            select(distinct(name))
-            .join(ProductVariant, ProductVariant.brand_id == Brand.id)
-            .where(
-                _public_catalogue_variant(),
-                ProductVariant.category_id == cat,
-            )
-            .order_by(name.asc())
-        )
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = (
+                select(distinct(name))
+                .join(ProductVariant, ProductVariant.brand_id == Brand.id)
+                .where(clause, ProductVariant.category_id == cat)
+                .order_by(name.asc())
+            )
             return [row[0] for row in session.execute(stmt).all()]
 
 
@@ -611,9 +1070,11 @@ class PostgreSQLOfferRepository:
         session_manager: ReadOnlySessionManager,
         *,
         disclosure: str = RADAR_DISCLOSURE,
+        catalogue_mode: str = "default",
     ) -> None:
         self._sessions = session_manager
         self._disclosure = disclosure
+        self._catalogue_mode = _validate_catalogue_mode(catalogue_mode)
 
     @property
     def session_manager(self) -> ReadOnlySessionManager:
@@ -623,12 +1084,11 @@ class PostgreSQLOfferRepository:
         with self._sessions.read_session():
             return self._disclosure
 
-    @staticmethod
-    def _active_offer_clause():
+    def _active_offer_clause(self):
         return and_(
             RetailerOffer.is_archived.is_(False),
             RetailerOffer.is_quarantined.is_(False),
-            _public_catalogue_variant(),
+            _public_catalogue_variant(self._catalogue_mode),
             or_(
                 RetailerOffer.is_demo.is_(True),
                 RetailerOffer.variant_match_confidence.in_(_ACTIVE_MATCH_CONFIDENCES),
@@ -648,9 +1108,7 @@ class PostgreSQLOfferRepository:
             select(
                 RetailerOffer,
                 Retailer.display_name,
-                ProductVariant.variant_label,
-                ProductVariant.signature_completeness,
-                ProductVariant.catalog_position,
+                ProductVariant,
             )
             .join(Retailer, RetailerOffer.retailer_id == Retailer.id)
             .join(ProductVariant, RetailerOffer.variant_id == ProductVariant.id)
@@ -676,21 +1134,35 @@ class PostgreSQLOfferRepository:
 
         stmt = stmt.order_by(*variant_order, RetailerOffer.id.asc())
 
+        raw_rows = session.execute(stmt).all()
+        caps_map = _resolve_effective_capabilities_map(session, [row[2] for row in raw_rows])
         ordered_pids: List[str] = []
         entries: Dict[str, Dict[str, Any]] = {}
-        for offer, retailer_name, var_label, sig_comp, _ in session.execute(stmt).all():
+        for offer, retailer_name, variant in raw_rows:
             pid = offer.variant_id
+            if pid in caps_map:
+                state = caps_map[pid]
+                if state is None:
+                    continue
+                caps = state[0]
+                if not (caps.get("retailer_offer_matching") and caps.get("verified_current_prices")):
+                    continue
+            else:
+                caps = None
             if pid not in entries:
                 ordered_pids.append(pid)
                 entries[pid] = {
                     "product_id": pid,
-                    "variant_label": var_label,
+                    "variant_label": variant.variant_label,
                     "currency": offer.currency,
                     "status": "active",
                     "is_quarantined": False,
                     "offers": [],
                 }
-            entries[pid]["offers"].append(_serialize_offer_row(offer, retailer_name, sig_comp))
+            serialized = _serialize_offer_row(offer, retailer_name, variant.signature_completeness)
+            if caps is not None and not caps.get("retailer_purchase_links"):
+                serialized["listing_url"] = None
+            entries[pid]["offers"].append(serialized)
         return ordered_pids, entries
 
     def _fetch_quarantined_map(
@@ -856,12 +1328,16 @@ class PostgreSQLOfferRepository:
             return self._fetch_quarantined_map(session, cleaned)
 
     def count_active_variants(self) -> int:
-        stmt = (
-            select(func.count(distinct(RetailerOffer.variant_id)))
-            .join(ProductVariant, RetailerOffer.variant_id == ProductVariant.id)
-            .where(self._active_offer_clause())
-        )
         with self._sessions.read_session() as session:
+            clause = self._active_offer_clause()
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = (
+                select(func.count(distinct(RetailerOffer.variant_id)))
+                .join(ProductVariant, RetailerOffer.variant_id == ProductVariant.id)
+                .where(clause)
+            )
             return int(session.execute(stmt).scalar_one() or 0)
 
     def count_quarantined_variants(self) -> int:
@@ -870,6 +1346,8 @@ class PostgreSQLOfferRepository:
             QuarantineRecord.entity_scope.in_(_OFFER_QUARANTINE_SCOPES),
             QuarantineRecord.status.in_(_OPEN_QUARANTINE_STATUSES),
         )
+        if self._catalogue_mode == "real_only":
+            stmt = stmt.where(QuarantineRecord.data_origin == "external")
         with self._sessions.read_session() as session:
             return int(session.execute(stmt).scalar_one() or 0)
 
@@ -934,8 +1412,14 @@ def _aggregate_quarantined_history_records(
 class PostgreSQLPriceHistoryRepository:
     """PostgreSQL implementation of `PriceHistoryRepository` preserving honest gaps & ordering."""
 
-    def __init__(self, session_manager: ReadOnlySessionManager) -> None:
+    def __init__(
+        self,
+        session_manager: ReadOnlySessionManager,
+        *,
+        catalogue_mode: str = "default",
+    ) -> None:
         self._sessions = session_manager
+        self._catalogue_mode = _validate_catalogue_mode(catalogue_mode)
 
     @property
     def session_manager(self) -> ReadOnlySessionManager:
@@ -966,9 +1450,13 @@ class PostgreSQLPriceHistoryRepository:
     ) -> Dict[str, List[Dict[str, Any]]]:
 
         stmt = (
-            select(PriceObservation, Retailer.display_name)
+            select(PriceObservation, Retailer.display_name, ProductVariant)
             .outerjoin(Retailer, PriceObservation.retailer_id == Retailer.id)
-            .where(PriceObservation.variant_id.in_(product_ids))
+            .join(ProductVariant, PriceObservation.variant_id == ProductVariant.id)
+            .where(
+                PriceObservation.variant_id.in_(product_ids),
+                _public_catalogue_variant(self._catalogue_mode),
+            )
         )
         if not include_quarantined:
             stmt = stmt.where(PriceObservation.is_quarantined.is_(False))
@@ -1001,11 +1489,16 @@ class PostgreSQLPriceHistoryRepository:
             PriceObservation.id.asc(),
         )
 
+        raw_rows = session.execute(stmt).all()
+        caps_map = _resolve_effective_capabilities_map(session, [row[2] for row in raw_rows])
         grouped: Dict[str, List[Dict[str, Any]]] = {}
-        for obs, r_name in session.execute(stmt).all():
-            grouped.setdefault(obs.variant_id, []).append(
-                _serialize_observation_row(obs, r_name)
-            )
+        for obs, r_name, _ in raw_rows:
+            pid = obs.variant_id
+            if pid in caps_map:
+                state = caps_map[pid]
+                if state is None or not state[0].get("historical_price_display"):
+                    continue
+            grouped.setdefault(pid, []).append(_serialize_observation_row(obs, r_name))
         return grouped
 
     def get_history(
@@ -1083,10 +1576,21 @@ class PostgreSQLPriceHistoryRepository:
         cleaned = validate_id_sequence(product_ids)
         if not cleaned:
             return {}
-        stmt = select(PriceObservation.variant_id, func.count()).where(
-            PriceObservation.variant_id.in_(cleaned), PriceObservation.is_quarantined.is_(False),
-        ).group_by(PriceObservation.variant_id)
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = (
+                select(PriceObservation.variant_id, func.count())
+                .join(ProductVariant, PriceObservation.variant_id == ProductVariant.id)
+                .where(
+                    PriceObservation.variant_id.in_(cleaned),
+                    PriceObservation.is_quarantined.is_(False),
+                    clause,
+                )
+                .group_by(PriceObservation.variant_id)
+            )
             counts = dict(session.execute(stmt).all())
         return {pid: counts[pid] for pid in cleaned if pid in counts}
 
@@ -1139,10 +1643,16 @@ class PostgreSQLPriceHistoryRepository:
             return out
 
     def count_active_series(self) -> int:
-        stmt = select(func.count(distinct(PriceObservation.variant_id))).where(
-            PriceObservation.is_quarantined.is_(False)
-        )
         with self._sessions.read_session() as session:
+            clause = _public_catalogue_variant(self._catalogue_mode)
+            revoked = _revoked_external_variant_ids(session, self._catalogue_mode)
+            if revoked:
+                clause = and_(clause, ProductVariant.id.notin_(sorted(revoked)))
+            stmt = (
+                select(func.count(distinct(PriceObservation.variant_id)))
+                .join(ProductVariant, PriceObservation.variant_id == ProductVariant.id)
+                .where(PriceObservation.is_quarantined.is_(False), clause)
+            )
             return int(session.execute(stmt).scalar_one() or 0)
 
     def count_quarantined_series(self) -> int:
@@ -1151,5 +1661,7 @@ class PostgreSQLPriceHistoryRepository:
             QuarantineRecord.entity_scope == _HISTORY_QUARANTINE_SCOPE,
             QuarantineRecord.status.in_(_OPEN_QUARANTINE_STATUSES),
         )
+        if self._catalogue_mode == "real_only":
+            stmt = stmt.where(QuarantineRecord.data_origin == "external")
         with self._sessions.read_session() as session:
             return int(session.execute(stmt).scalar_one() or 0)

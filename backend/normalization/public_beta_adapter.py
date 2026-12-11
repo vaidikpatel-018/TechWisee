@@ -285,43 +285,35 @@ def _build_source_permissions(sources: Dict[str, Dict[str, Any]]) -> Dict[str, D
     for sid, src in sorted(sources.items()):
         url = src.get("url") or "https://example.invalid/"
         review_date = src.get("review_date") or "unknown"
+        reviewed_at = review_date if review_date != "unknown" else None
         restriction = src.get("restriction") or "Public reuse unresolved in research package."
+
+        def _entry(status: str, rationale: str, scope: Tuple[str, ...] = ()) -> Dict[str, Any]:
+            return {
+                "status": status,
+                "evidence_url": url,
+                "rationale": rationale,
+                "source_id": sid,
+                "field_scope": list(scope),
+                "reviewer": None,
+                "reviewed_at": reviewed_at,
+                "expires_at": None,
+            }
+
         decisions = {
-            "retrieval": {
-                "status": "allowed",
-                "evidence_url": url,
-                "rationale": f"Collected as factual review data on {review_date}.",
-            },
-            "local_storage": {
-                "status": "allowed",
-                "evidence_url": url,
-                "rationale": "Permitted for local offline normalization and private review only.",
-            },
-            "normalization": {
-                "status": "allowed",
-                "evidence_url": url,
-                "rationale": "Permitted for schema alignment and offline dry-run validation.",
-            },
-            "public_display": {
-                "status": "not_assessed",
-                "evidence_url": url,
-                "rationale": restriction,
-            },
-            "redistribution": {
-                "status": "not_assessed",
-                "evidence_url": url,
-                "rationale": restriction,
-            },
-            "media": {
-                "status": "denied",
-                "evidence_url": url,
-                "rationale": "No cleared photographs bundled; use generic category placeholders.",
-            },
-            "machine_learning": {
-                "status": "not_assessed",
-                "evidence_url": url,
-                "rationale": "Machine learning reuse not assessed.",
-            },
+            "retrieval": _entry("allowed", f"Collected as factual review data on {review_date}."),
+            "local_storage": _entry("allowed", "Permitted for local offline normalization and private review only."),
+            "normalization": _entry("allowed", "Permitted for schema alignment and offline dry-run validation."),
+            "public_display": _entry("not_assessed", restriction),
+            "redistribution": _entry("not_assessed", restriction),
+            "media": _entry("denied", "No cleared photographs bundled; use generic category placeholders."),
+            "machine_learning": _entry("not_assessed", "Machine learning reuse not assessed."),
+            "factual_spec_citation": _entry("not_assessed", restriction),
+            "first_party_catalog_display": _entry("not_assessed", restriction),
+            "third_party_redistribution": _entry("not_assessed", restriction),
+            "commercial_offers": _entry("not_assessed", restriction),
+            "media_redistribution": _entry("denied", "Commercial media redistribution not permitted."),
+            "editorial_content": _entry("not_assessed", restriction),
         }
         permissions[sid] = {
             "licence": src.get("reuse_status", "unresolved"),
@@ -488,6 +480,7 @@ def _to_step6k_entry(
     eligibility = {
         "search_and_discovery": pub_decision,
         "product_detail": pub_decision,
+        "objective_specifications": pub_decision,
         "specification_comparison": pub_decision,
         "personalized_recommendations": {
             "eligible": False,
@@ -495,8 +488,15 @@ def _to_step6k_entry(
             "configuration_evidence_assessment": None,
             "public_evidence_assessment": None,
         },
-        "retailer_offer_matching": {"eligible": False, "blockers": blockers},
-        "price_movement_tracking": {"eligible": False, "blockers": blockers},
+        "verified_budget_recommendations": pub_decision,
+        "verified_current_prices": pub_decision,
+        "retailer_offer_matching": pub_decision,
+        "retailer_purchase_links": pub_decision,
+        "price_movement_tracking": pub_decision,
+        "historical_price_display": pub_decision,
+        "product_image": {"eligible": False, "blockers": blockers},
+        "editorial_evaluations": {"eligible": False, "blockers": blockers},
+        "third_party_redistribution": {"eligible": False, "blockers": blockers},
     }
 
     return {

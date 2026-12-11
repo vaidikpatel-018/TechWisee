@@ -226,9 +226,14 @@ def extract_constraints(
         )
 
         def eval_budget(product: Dict[str, Any], price_info: Dict[str, Any], mp=permitted_max) -> Tuple[str, Optional[str]]:
-            _ = product
             if not price_info.get("has_price") or price_info.get("effective_price") is None:
                 return "unknown", "Price is unavailable or unverified"
+            if is_external_product(product):
+                if not price_info.get("is_verified_offer"):
+                    return "unknown", "Current retail price is unverified"
+                pub_caps = (product.get("publication") or {}).get("capabilities") or {}
+                if pub_caps and pub_caps.get("verified_budget_recommendations") is not True:
+                    return "unknown", "Verified budget recommendation capability is not cleared"
             eff = float(price_info["effective_price"])
             if eff <= mp:
                 return "pass", None

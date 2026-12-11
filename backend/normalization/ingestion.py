@@ -23,7 +23,13 @@ from backend.normalization.parsers import (
     parse_storage,
     parse_watts_rms,
 )
-from backend.normalization.sources import PERMISSION_USES, ProductSourceAdapter, RawProductRecord, SourcePolicy
+from backend.normalization.sources import (
+    GRANULAR_PERMISSION_USES,
+    PERMISSION_USES,
+    ProductSourceAdapter,
+    RawProductRecord,
+    SourcePolicy,
+)
 
 
 MAX_RECORDS = 10
@@ -162,6 +168,15 @@ class _Row:
             and self.proof(field, "family")
         ))
 
+    def _has_verified_manufacturer_mpn(self) -> bool:
+        return (
+            self.policy.kind in {"oem", "authorized_feed"}
+            and bool(self.values.get("mpn"))
+            and self.proof("mpn", "exact_variant", "configuration")
+            and bool(self.values.get("model"))
+            and self.proof("model", "exact_variant", "configuration")
+        )
+
     def configuration_fields(self) -> tuple[str, ...]:
         review = self.record.configuration_review
         labels = tuple(name for name in CONFIGURATION_LABELS if self.states.get(name) == "present")
@@ -175,6 +190,9 @@ class _Row:
         if review and not review.regional_differences_resolved:
             return False
         if self.exact() and self.values["model"] and self.proof("model"):
+            return all(self.states.get(field) == "present" and self.configuration_proof(field)
+                       for field in self.configuration_fields())
+        if self._has_verified_manufacturer_mpn():
             return all(self.states.get(field) == "present" and self.configuration_proof(field)
                        for field in self.configuration_fields())
         return bool(review and all(self.states.get(field) == "present" for field in CONFIGURATION_LABELS) and all(
@@ -305,27 +323,61 @@ def _field_provenance(row: _Row, name: str, selected: bool, bound: bool) -> dict
 
 
 def _permission_report(policy: SourcePolicy) -> dict:
+    has_granular = any(key in policy.permissions for key in GRANULAR_PERMISSION_USES)
+    uses = PERMISSION_USES if (not policy.permissions or has_granular) else tuple(
+        use for use in PERMISSION_USES if use not in GRANULAR_PERMISSION_USES or use in policy.permissions
+    )
     decisions = {}
-    for use in PERMISSION_USES:
+    for use in uses:
         decision = policy.permissions.get(use)
-        decisions[use] = asdict(decision) if decision else {
-            "status": "allowed" if policy.permits(use) else "not_assessed",
-            "evidence_url": None,
-            "rationale": "Legacy source policy" if not policy.permissions else "No recorded decision for this use",
-        }
+        if decision:
+            decisions[use] = {
+                **asdict(decision),
+                "source_id": decision.source_id or policy.source_id,
+                "field_scope": list(decision.field_scope),
+            }
+        else:
+            status = (
+                "allowed"
+                if (not policy.permissions and policy.permits(use))
+                else "not_assessed"
+            )
+            decisions[use] = {
+                "status": status,
+                "evidence_url": None,
+                "rationale": "Legacy source policy" if not policy.permissions else "No recorded decision for this use",
+                "source_id": policy.source_id,
+                "field_scope": [],
+                "reviewer": None,
+                "reviewed_at": None,
+                "expires_at": None,
+            }
     return {"licence": policy.licence, "attribution": policy.attribution,
             "policy_reference": policy.policy_reference, "decisions": decisions}
 
 
-def _display_blocker(policy: SourcePolicy, publication_licence: str | None) -> str | None:
-    if not policy.permits("public_display"):
-        return "publication_rights_not_cleared"
+def _share_alike_blocker(policy: SourcePolicy, publication_licence: str | None) -> str | None:
     licence = re.sub(r"[^A-Z0-9]", "", policy.licence.upper())
     if ("BYSA30" in licence or "ATTRIBUTIONSHAREALIKE30" in licence) and publication_licence != "CC-BY-SA-3.0":
         return "share_alike_output_licence_required"
     if ("BYSA40" in licence or "ATTRIBUTIONSHAREALIKE40" in licence) and publication_licence != "CC-BY-SA-4.0":
         return "share_alike_output_licence_required"
     return None
+
+
+def _display_blocker(
+    policy: SourcePolicy,
+    publication_licence: str | None,
+    *,
+    field: str | None = None,
+    scope_tags: tuple[str, ...] = (),
+) -> str | None:
+    if not (
+        policy.permits("factual_spec_citation", field=field, scope_tags=scope_tags)
+        and policy.permits("first_party_catalog_display", field=field, scope_tags=scope_tags)
+    ):
+        return "publication_rights_not_cleared"
+    return _share_alike_blocker(policy, publication_licence)
 
 
 def _specification_completeness(category: str | None, states: dict, winners: dict, bound: set[str]) -> dict:
@@ -345,7 +397,7 @@ def _decision(blockers: list[dict]) -> dict:
     return {"eligible": not blockers, "blockers": blockers}
 
 
-def _retail_capabilities(rows, values, winners, retail_status, display_blockers, publication_licence) -> tuple[dict, dict]:
+def _retail_capabilities(rows, values, winners, retail_status, display_blockers, publication_licence) -> tuple[dict, dict, dict]:
     blockers = list(display_blockers)
     if retail_status != "verified_exact_variant":
         blockers.append({"code": "retail_identity_not_verified", "field": "identity"})
@@ -358,15 +410,22 @@ def _retail_capabilities(rows, values, winners, retail_status, display_blockers,
         if (field in winners and winners[field].proof(field) and
                 _identity_value(field, listing.identifier) == values[field]):
             matched.append((row, listing))
-    cleared = [(row, listing) for row, listing in matched if not _display_blocker(row.policy, publication_licence)]
+    cleared = [
+        (row, listing) for row, listing in matched
+        if not _display_blocker(row.policy, publication_licence, scope_tags=("commercial_offers",))
+        and row.policy.permits("commercial_offers", scope_tags=("commercial_offers",))
+    ]
     if not matched:
         blockers.append({"code": "exact_listing_evidence_required", "field": "retail_listing"})
     elif not cleared:
         blockers.append({"code": "listing_rights_not_cleared", "field": "retail_listing"})
+    history_blockers = list(blockers)
+    if not any(len(listing.observed_inr) >= 1 for _, listing in cleared):
+        history_blockers.append({"code": "comparable_price_observations_required", "field": "price_history"})
     movement_blockers = list(blockers)
     if not any(len(listing.observed_inr) >= 2 for _, listing in cleared):
         movement_blockers.append({"code": "comparable_price_observations_required", "field": "price_history"})
-    return _decision(blockers), _decision(movement_blockers)
+    return _decision(blockers), _decision(movement_blockers), _decision(history_blockers)
 
 
 def _assess_capabilities(rows, verified, bound, values, states, winners, conflicts, retail_status,
@@ -399,10 +458,26 @@ def _assess_capabilities(rows, verified, bound, values, states, winners, conflic
 
     confirmed_specs, cleared_specs, withheld = {}, {}, []
     defining_fields = set(identity_row.configuration_fields() if identity_row else CONFIG_IDENTITY)
+    schema = get_category_schema(values["category"], external=True) if values.get("category") else None
+    required_fields = set(schema.required_keys()) if schema else set()
+    core_fields = defining_fields | required_fields
+    cleared_public_rows: list[tuple[str, _Row, tuple[str, ...]]] = []
+
     for field, row in sorted(winners.items()):
         retail_field = field in {"mpn", "gtin"}
-        proven = row.key in bound and (row.proof(field) if retail_field else row.configuration_proof(field))
-        rights = _display_blocker(row.policy, publication_licence)
+        proven = row.key in bound and (
+            row.proof(field)
+            if field == "gtin"
+            else row.proof(field, "exact_variant", "configuration")
+            if field == "mpn"
+            else row.configuration_proof(field)
+        )
+        scope_tags = (
+            ("identity",)
+            if field in (*IDENTITY, *CONFIGURATION_LABELS)
+            else ("objective_specs", "required_specs" if field in core_fields else "optional_specs")
+        )
+        rights = _display_blocker(row.policy, publication_licence, field=field, scope_tags=scope_tags)
         if field in defining_fields and rights:
             display_blockers.append({"code": rights, "field": field})
         if not proven:
@@ -410,6 +485,8 @@ def _assess_capabilities(rows, verified, bound, values, states, winners, conflic
                                      "configuration_field_evidence_required", "field": field})
         if rights:
             withheld.append({"code": rights, "field": field})
+        if proven and not rights:
+            cleared_public_rows.append((field, row, scope_tags))
         if field not in (*IDENTITY, *CONFIGURATION_LABELS) and proven:
             confirmed_specs[field] = values[field]
             if not rights:
@@ -428,15 +505,37 @@ def _assess_capabilities(rows, verified, bound, values, states, winners, conflic
     public_evidence = recommendation_for(cleared_specs) if identity_row and not display_blockers else None
     if evidence:
         recommendation.extend((public_evidence or evidence)["blockers"])
-    offer, movement = _retail_capabilities(rows, values, winners, retail_status, display_blockers, publication_licence)
+    offer, movement, history_display = _retail_capabilities(
+        rows, values, winners, retail_status, display_blockers, publication_licence,
+    )
+    rec_only_blockers = [b for b in recommendation if b not in display_blockers]
+    budget_rec_blockers = list(offer["blockers"]) + rec_only_blockers
+    media_blockers = list(display_blockers)
+    if not any(row.policy.permits("media", scope_tags=("media",)) for row in rows):
+        media_blockers.append({"code": "media_rights_not_cleared", "field": "image"})
+    editorial_blockers = list(display_blockers)
+    if not any(row.policy.permits("editorial_content", scope_tags=("editorial",)) for row in rows):
+        editorial_blockers.append({"code": "editorial_rights_not_cleared", "field": "editorial"})
+    redistribution_blockers = list(display_blockers)
+    for field, row, scope_tags in cleared_public_rows:
+        if not row.policy.permits("third_party_redistribution", field=field, scope_tags=scope_tags):
+            redistribution_blockers.append({"code": "redistribution_rights_not_cleared", "field": field})
     eligibility = {
         "search_and_discovery": _decision(display_blockers),
         "product_detail": _decision(display_blockers),
+        "objective_specifications": _decision(display_blockers),
         "specification_comparison": _decision(display_blockers),
         "personalized_recommendations": {**_decision(recommendation), "configuration_evidence_assessment": evidence,
                                          "public_evidence_assessment": public_evidence},
+        "verified_budget_recommendations": _decision(budget_rec_blockers),
+        "verified_current_prices": offer,
         "retailer_offer_matching": offer,
+        "retailer_purchase_links": offer,
         "price_movement_tracking": movement,
+        "historical_price_display": history_display,
+        "product_image": _decision(media_blockers),
+        "editorial_evaluations": _decision(editorial_blockers),
+        "third_party_redistribution": _decision(redistribution_blockers),
     }
     return configuration, eligibility, withheld
 

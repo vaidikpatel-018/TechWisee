@@ -29,7 +29,12 @@ def _is_available(availability: str) -> bool:
     return "out of stock" not in low
 
 
-def _enrich_offer(raw: Dict[str, Any], lowest_price: Optional[int]) -> Dict[str, Any]:
+def _enrich_offer(
+    raw: Dict[str, Any],
+    lowest_price: Optional[int],
+    *,
+    allow_purchase_links: bool = True,
+) -> Dict[str, Any]:
     price = int(raw["price"])
     original_price = int(raw["original_price"]) if raw.get("original_price") else None
     is_demo = bool(raw.get("is_demo", True))
@@ -54,7 +59,7 @@ def _enrich_offer(raw: Dict[str, Any], lowest_price: Optional[int]) -> Dict[str,
         "discount_verified": discount_verified,
         "discount_amount": discount_amount,
         "discount_pct": discount_pct,
-        "listing_url": raw["listing_url"],
+        "listing_url": raw["listing_url"] if allow_purchase_links else None,
         "availability": raw.get("availability", "Unknown"),
         "is_available": available,
         "last_verified": raw["last_verified"],
@@ -72,6 +77,12 @@ def build_price_radar_response(
     disclosure: str,
 ) -> Dict[str, Any]:
     """Assemble exact-variant cross-retailer comparison payload from repository records."""
+    pub_caps = (product.get("publication") or {}).get("capabilities") or {}
+    allow_links = True
+    if product.get("is_demo") is False and not product.get("is_preview_only") and isinstance(product.get("publication"), dict):
+        if not pub_caps.get("retailer_offer_matching") or not pub_caps.get("verified_current_prices"):
+            entry = None
+        allow_links = bool(pub_caps.get("retailer_purchase_links"))
     if not entry or not entry.get("offers"):
         is_quarantined = quarantined is not None
         status_message = (
@@ -82,8 +93,8 @@ def build_price_radar_response(
         return {
             "product_id": product["id"],
             "has_radar_data": False,
-            "is_demo_data": True,
-            "data_origin": "demo",
+            "is_demo_data": bool(product.get("is_demo", True)),
+            "data_origin": product.get("data_origin", "demo" if product.get("is_demo", True) else "external"),
             "exact_variant_matched": False,
             "is_quarantined": is_quarantined,
             "quarantine_reason": quarantined["conflict_reason"] if quarantined else None,
@@ -105,7 +116,10 @@ def build_price_radar_response(
     highest_price = max(int(o["price"]) for o in raw_offers)
 
     sorted_raw = sorted(raw_offers, key=lambda o: (0 if _is_available(o.get("availability", "")) else 1, int(o["price"])))
-    enriched = [_enrich_offer(o, lowest_price if available_offers else None) for o in sorted_raw]
+    enriched = [
+        _enrich_offer(o, lowest_price if available_offers else None, allow_purchase_links=allow_links)
+        for o in sorted_raw
+    ]
     if not available_offers and enriched:
         enriched[0]["is_lowest"] = True
 

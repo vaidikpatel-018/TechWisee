@@ -129,7 +129,12 @@ export function formatINR(amount) {
 export function formatProductPrice(product) {
   if (product.is_preview_only) return formatINR(product.price);
   if (product.is_demo === false) {
-    return formatINR(product.price_resolution?.is_verified_offer ? product.effective_price : null);
+    const caps = product.publication?.capabilities || {};
+    const priceAllowed = caps.verified_current_prices !== false;
+    if (priceAllowed && product.price_resolution?.is_verified_offer && Number.isFinite(product.effective_price)) {
+      return formatINR(product.effective_price);
+    }
+    return 'Live price unavailable.';
   }
   return formatINR(product.effective_price ?? product.price);
 }
@@ -153,8 +158,9 @@ export function formatExternalPriceNote(product) {
     parts.push('Current price and availability unverified');
     return parts.join(' · ');
   }
-  if (!Number.isFinite(product.price)) {
-    return 'No INR price recorded';
+  const caps = product.publication?.capabilities || {};
+  if (caps.verified_current_prices === false || !Number.isFinite(product.price)) {
+    return 'Verified factual specs only — purchase links unavailable';
   }
   const dateSuffix = product.price_observation_date ? ` (${product.price_observation_date})` : '';
   if (product.price_type === 'MRP' || product.reference_price_type === 'official_mrp') {

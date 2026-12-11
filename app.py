@@ -119,6 +119,8 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
         if meta.get("preview_mode"):
             payload["preview_mode"] = True
             payload["preview_label"] = meta.get("preview_label")
+        if meta.get("catalogue_mode"):
+            payload["catalogue_mode"] = meta.get("catalogue_mode")
         return jsonify(payload)
 
     @application.route("/api/categories")
@@ -198,6 +200,8 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
         if meta.get("preview_mode"):
             payload["preview_mode"] = True
             payload["preview_label"] = meta.get("preview_label")
+        if meta.get("catalogue_mode"):
+            payload["catalogue_mode"] = meta.get("catalogue_mode")
         return jsonify(payload)
 
     @application.route("/api/search")

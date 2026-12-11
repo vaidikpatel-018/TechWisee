@@ -186,8 +186,13 @@ def recommend_products(
     def score_for_recommendation(product):
         external = is_external_product(product)
         publication = product.get("publication") or {}
-        if external and (product.get("spec_verification") != "verified" or publication.get("eligible") is False):
-            return None
+        if external:
+            if product.get("spec_verification") != "verified" or publication.get("eligible") is False:
+                return None
+            if "publication" in product and isinstance(product["publication"], dict):
+                pub_caps = publication.get("capabilities") or {}
+                if not pub_caps or pub_caps.get("personalized_recommendations") is not True:
+                    return None
         objective = external and uses_objective_weights
         tradeoff = compute_budget_tradeoff_adjustment(
             effective_price=price_map[product["id"]].get("effective_price"),

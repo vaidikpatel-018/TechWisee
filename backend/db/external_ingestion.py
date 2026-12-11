@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from backend.categories.registry import CATEGORIES
 from backend.categories.spec_schemas import get_category_schema
-from backend.data.compat import EXTERNAL_CATALOGUE_METADATA, EXTERNAL_CATALOGUE_VERSION, SCHEMA_VERSION_STEP2B
+from backend.data.compat import (
+    EXTERNAL_CAPABILITY_VERSION,
+    EXTERNAL_CATALOGUE_METADATA,
+    EXTERNAL_CATALOGUE_VERSION,
+    SCHEMA_VERSION_STEP2B,
+    external_source_key,
+)
 from backend.db.config import load_ingestion_database_url, load_migration_database_url
 from backend.db.models import (
     Brand,
@@ -25,6 +31,7 @@ from backend.db.models import (
 )
 from backend.demo_migration.pipeline import _DEMO_SEED_ADVISORY_LOCK_ID, _managed_engine, _validate_target_and_schema
 from backend.normalization.ingestion import CONFIGURATION_LABELS, IDENTITY, _digest
+from backend.normalization.sources import check_permission_decisions
 
 
 OPEN_QUARANTINE = ("quarantined", "pending_review")
@@ -61,7 +68,7 @@ def _source(session, source_id, policy):
 
 
 def _source_key(source_id):
-    return f"external-source:{_digest(source_id)}"
+    return external_source_key(source_id)
 
 
 def _taxonomy(session, candidate):
@@ -264,10 +271,21 @@ def _stage(session, candidate, now):
     variant.spec_verification = "verified" if configuration_key else "unverified"
     variant.signature_completeness = "partial_missing_specs" if configuration_key else "ambiguous"
     meta_ext = {
-        "version": EXTERNAL_CATALOGUE_VERSION, "anchor": candidate.anchor, "configuration_key": configuration_key,
+        "version": EXTERNAL_CATALOGUE_VERSION,
+        "capability_version": candidate.snapshot.get("capability_version", EXTERNAL_CAPABILITY_VERSION),
+        "anchor": candidate.anchor,
+        "configuration_key": configuration_key,
         "owned_configuration_key": metadata.get("owned_configuration_key") or configuration_key,
-        "verified_gtin": candidate.values["gtin_14"], "verified_mpn": candidate.values["mpn"],
-        "stage_key": candidate.stage_key, "visibility": "staged",
+        "verified_gtin": candidate.values["gtin_14"],
+        "verified_mpn": candidate.values["mpn"],
+        "stage_key": candidate.stage_key,
+        "visibility": "staged",
+        "listing_capability": "disabled",
+        "capabilities": dict.fromkeys(
+            (candidate.snapshot.get("publication_capabilities") or {}), False
+        ),
+        "capability_expirations": candidate.snapshot.get("capability_expirations") or {},
+        "permitted_public_fields": [],
     }
     if "market_observation" in candidate.snapshot:
         meta_ext["market_observation"] = candidate.snapshot["market_observation"]
@@ -278,6 +296,22 @@ def _stage(session, candidate, now):
     _replace_current_evidence(session, variant, candidate, sources, run, now)
     _record_quarantine(session, candidate, variant, source, run)
     return "inserted" if creating else "updated"
+
+
+def _verify_active_listing_rights_at(candidate, at):
+    if candidate.snapshot.get("capability_version") != EXTERNAL_CAPABILITY_VERSION:
+        raise ExternalIngestionError("The candidate lacks valid capability publication metadata.")
+    pub_caps = candidate.snapshot.get("publication_capabilities") or {}
+    if not (pub_caps.get("search_and_discovery") and pub_caps.get("product_detail")):
+        raise ExternalIngestionError("The candidate is not cleared for public factual listing.")
+    policies = candidate.snapshot.get("source_permissions") or {}
+    for item in candidate.public_values.get("public_attribution", {}).values():
+        decisions = (policies.get(item["source_id"]) or {}).get("decisions") or {}
+        if not (
+            check_permission_decisions(decisions, "factual_spec_citation", at=at)
+            and check_permission_decisions(decisions, "first_party_catalog_display", at=at)
+        ):
+            raise ExternalIngestionError("A public permission decision is expired or no longer valid.")
 
 
 def _activate(session, candidate, now):
@@ -295,7 +329,14 @@ def _activate(session, candidate, now):
     ).limit(1)) is not None:
         raise ExternalIngestionError("A candidate has unresolved quarantine records.")
     _check_collisions(session, candidate, session.get(Brand, variant.brand_id))
-    if variant.is_active_in_catalog and metadata.get("visibility") == "approved":
+    _verify_active_listing_rights_at(candidate, now)
+    pub_caps = dict(candidate.snapshot["publication_capabilities"])
+    if (
+        variant.is_active_in_catalog
+        and metadata.get("visibility") == "approved"
+        and metadata.get("capability_version") == EXTERNAL_CAPABILITY_VERSION
+        and metadata.get("capabilities") == pub_caps
+    ):
         return "unchanged"
     source = session.get(DataSource, variant.primary_source_id)
     keys = {_source_key(item["source_id"]) for item in candidate.public_values["public_attribution"].values()}
@@ -308,10 +349,34 @@ def _activate(session, candidate, now):
     for field, value in candidate.public_values.items():
         if field != "public_attribution":
             setattr(variant, field, value)
+    if not pub_caps.get("product_image"):
+        variant.image_path = CATEGORIES[variant.category_id]["image"]
+    if not pub_caps.get("verified_current_prices"):
+        variant.reference_price_amount = None
+        variant.reference_price_type = None
+        variant.reference_price_verification = "unverified"
+    if not pub_caps.get("retailer_purchase_links"):
+        variant.purchase_url = None
+    if not pub_caps.get("editorial_evaluations"):
+        variant.rating = None
+        variant.review_count = None
+        variant.rating_verification = "unverified"
+        variant.highlights = []
+        variant.caveats = []
+        variant.description = ""
     variant.last_ingestion_run_id = run.id
     variant.is_active_in_catalog = True
     variant.migration_meta = {EXTERNAL_CATALOGUE_METADATA: {
-        **metadata, "visibility": "approved", "public_attribution": candidate.public_values["public_attribution"],
+        **metadata,
+        "visibility": "approved",
+        "capability_version": EXTERNAL_CAPABILITY_VERSION,
+        "listing_capability": "enabled",
+        "stage_run_id": stage.id,
+        "capabilities": pub_caps,
+        "capability_source_ids": candidate.snapshot.get("capability_source_ids") or {},
+        "capability_expirations": candidate.snapshot.get("capability_expirations") or {},
+        "permitted_public_fields": list(candidate.snapshot.get("permitted_public_fields") or []),
+        "public_attribution": candidate.public_values["public_attribution"],
         "output_licence": candidate.snapshot["publication"]["output_licence"],
     }}
     return "activated"

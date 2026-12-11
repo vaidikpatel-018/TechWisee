@@ -81,3 +81,18 @@ All `619` sources currently carry `reuse_status = "unresolved"` in the research 
    python -B -m backend.normalization.external_ingestion_cli --public-beta backend/data/pilot/public-beta-integration --rollback --confirm-rollback --target-db techwisee_test
    python -B -m backend.demo_migration.cli verify --target-db techwisee_test --database-url-env TECHWISEE_MIGRATION_DATABASE_URL
    ```
+
+## 6. Step 8F.2 Capability-Based Publication & `real_only` Runtime Verification (`techwisee_test` Only — NOT Executed)
+
+Step 8F.2 implements Approach B capability separation inside existing `ProductVariant.migration_meta["external_catalogue"]` (`capability_version="step8f2_cap_v1"`) with zero schema migrations:
+
+- **Factual listing capabilities (`search_and_discovery`, `product_detail`, `objective_specifications`, `specification_comparison`):** Require `verified_configuration` (or verified `mpn` configuration proof without requiring `gtin`), Indian market evidence (`IN`), zero quarantine, complete category required specs, and cleared `factual_spec_citation` + `first_party_catalog_display` permissions. Independent of `third_party_redistribution`, live prices, retailer offers, photos, and editorial evaluations.
+- **Recommendation capabilities (`personalized_recommendations` vs `verified_budget_recommendations`):** Specification-only recommendations require cleared listing + `personalized_recommendations` + `MIN_EXTERNAL_EVIDENCE_COVERAGE >= 0.50` (only when no budget limit applies). Budget-constrained recommendations require `verified_budget_recommendations` + fresh exact-variant `RetailerOffer` (`<= 7` days).
+- **Commercial, media & editorial gates:** `verified_current_prices`, `retailer_offer_matching`, `retailer_purchase_links`, `historical_price_display`, `price_movement_tracking`, `product_image`, `editorial_evaluations`, and `third_party_redistribution` fail closed until their own evidence and source permissions are cleared and unexpired.
+- **Explicit `real_only` production catalogue mode:** Opt-in via `TECHWISEE_CATALOGUE_MODE=real_only` (`default` remains unchanged for the `126`-product demo catalogue). Never mixes demo rows or falls back to demo/preview data when empty.
+- **Approval-gated live capability test (`techwisee_test` only):**
+  ```powershell
+  $env:PYTHONPATH = "C:\Projects learning spectro\techwisee\.venv\step6-verified-deps;C:\Projects learning spectro\techwisee;C:\Projects learning spectro\techwisee\tests"
+  $env:FLASK_SKIP_DOTENV = "1"
+  python -B -X techwisee_postgres_tests=live -m unittest tests/test_postgres_step8f2_capability_gates.py -v
+  ```

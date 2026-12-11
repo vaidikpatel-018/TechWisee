@@ -34,6 +34,9 @@ DB_MANAGER_EXTENSION_KEY = "techwisee_db_session_manager"
 PUBLIC_BETA_PREVIEW_MODE = "public-beta"
 RESOLVED_PREVIEW_MODE = "public-beta-resolved"
 INTEGRATION_PREVIEW_MODE = "public-beta-integration"
+DEFAULT_CATALOGUE_MODE = "default"
+REAL_ONLY_CATALOGUE_MODE = "real_only"
+CATALOGUE_MODES = (DEFAULT_CATALOGUE_MODE, REAL_ONLY_CATALOGUE_MODE)
 
 
 @dataclass(frozen=True)
@@ -121,10 +124,26 @@ def create_public_beta_preview_repositories(
     )
 
 
+def resolve_catalogue_mode(environ: Optional[Mapping[str, str]] = None) -> str:
+    """Return active runtime catalogue mode ('default' or explicit 'real_only')."""
+    from backend.db.config import DatabaseConfigurationError
+
+    env = os.environ if environ is None else environ
+    raw = (env.get("TECHWISEE_CATALOGUE_MODE") or "").strip().lower()
+    if not raw or raw == DEFAULT_CATALOGUE_MODE:
+        return DEFAULT_CATALOGUE_MODE
+    if raw in CATALOGUE_MODES:
+        return raw
+    raise DatabaseConfigurationError(
+        f"Unsupported TECHWISEE_CATALOGUE_MODE={raw!r}; expected 'default' or 'real_only'."
+    )
+
+
 def create_postgres_repositories(
     environ: Optional[Mapping[str, str]] = None,
     *,
     config=None,
+    catalogue_mode: str = DEFAULT_CATALOGUE_MODE,
 ) -> Tuple[RepositoryContainer, object]:
     """
     Instantiate PostgreSQL read-only repositories and return `(container, session_manager)`.
@@ -142,9 +161,9 @@ def create_postgres_repositories(
     engine = create_readonly_engine(cfg)
     manager = ReadOnlySessionManager(engine, masked_url=cfg.masked_url)
     container = RepositoryContainer(
-        products=PostgreSQLProductRepository(manager),
-        offers=PostgreSQLOfferRepository(manager),
-        price_history=PostgreSQLPriceHistoryRepository(manager),
+        products=PostgreSQLProductRepository(manager, catalogue_mode=catalogue_mode),
+        offers=PostgreSQLOfferRepository(manager, catalogue_mode=catalogue_mode),
+        price_history=PostgreSQLPriceHistoryRepository(manager, catalogue_mode=catalogue_mode),
     )
     return container, manager
 
@@ -160,12 +179,30 @@ def create_configured_repositories(
 
     backend = resolve_storage_backend(environ)
     preview_mode = resolve_catalogue_preview(environ)
+    catalogue_mode = resolve_catalogue_mode(environ)
     if backend == "postgres":
         if preview_mode is not None:
             raise DatabaseConfigurationError(
                 "TECHWISEE_CATALOGUE_PREVIEW cannot be enabled when TECHWISEE_STORAGE_BACKEND='postgres'."
             )
-        return create_postgres_repositories(environ)
+        return create_postgres_repositories(environ, catalogue_mode=catalogue_mode)
+    if catalogue_mode == REAL_ONLY_CATALOGUE_MODE:
+        if preview_mode is not None:
+            raise DatabaseConfigurationError(
+                "TECHWISEE_CATALOGUE_MODE='real_only' cannot be combined with TECHWISEE_CATALOGUE_PREVIEW."
+            )
+        return RepositoryContainer(
+            products=InMemoryProductRepository(
+                [],
+                data_source="Approved Real Product Catalog",
+                data_origin="external",
+                last_updated=None,  # type: ignore[arg-type]
+                is_demo_data=False,
+                catalogue_mode=REAL_ONLY_CATALOGUE_MODE,
+            ),
+            offers=InMemoryOfferRepository({}, {}),
+            price_history=InMemoryPriceHistoryRepository({}, {}),
+        ), None
     if preview_mode is not None:
         return create_public_beta_preview_repositories(
             resolved=preview_mode == RESOLVED_PREVIEW_MODE,

@@ -1,15 +1,36 @@
 """Source policy and evidence contract for local catalogue validation."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Iterable, Mapping, Protocol
+from datetime import datetime, timezone
+from typing import Any, Iterable, Mapping, Protocol
 from urllib.parse import urlsplit
 
 
+GRANULAR_PERMISSION_USES = (
+    "factual_spec_citation",
+    "first_party_catalog_display",
+    "third_party_redistribution",
+    "commercial_offers",
+    "media_redistribution",
+    "editorial_content",
+)
 PERMISSION_USES = (
     "retrieval", "local_storage", "normalization", "public_display",
     "redistribution", "media", "machine_learning",
+    *GRANULAR_PERMISSION_USES,
 )
+_CONFLICTING_EQUIVALENTS: Mapping[str, tuple[str, ...]] = {
+    "first_party_catalog_display": ("public_display",),
+    "public_display": ("factual_spec_citation", "first_party_catalog_display"),
+    "third_party_redistribution": ("redistribution",),
+    "redistribution": ("third_party_redistribution",),
+    "media_redistribution": ("media",),
+}
+_LEGACY_FALLBACKS: Mapping[str, str] = {
+    "factual_spec_citation": "public_display",
+    "first_party_catalog_display": "public_display",
+    "third_party_redistribution": "redistribution",
+}
 
 
 def _required_text(value: str, label: str) -> None:
@@ -37,12 +58,118 @@ class PermissionDecision:
     status: str
     evidence_url: str
     rationale: str
+    source_id: str | None = None
+    field_scope: tuple[str, ...] = ()
+    reviewer: str | None = None
+    reviewed_at: str | None = None
+    expires_at: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in {"allowed", "denied", "uncertain", "not_assessed"}:
             raise ValueError("Unknown permission decision")
         _public_url(self.evidence_url)
         _required_text(self.rationale, "permission rationale")
+        if self.source_id is not None:
+            _required_text(self.source_id, "permission source_id")
+        if isinstance(self.field_scope, list):
+            object.__setattr__(self, "field_scope", tuple(self.field_scope))
+        if not isinstance(self.field_scope, tuple) or any(
+            not isinstance(item, str) or not item.strip() for item in self.field_scope
+        ):
+            raise ValueError("field_scope must be a tuple of non-empty field or group names")
+        if self.reviewer is not None:
+            _required_text(self.reviewer, "permission reviewer")
+        reviewed_dt = _timestamp(self.reviewed_at, "permission review timestamp") if self.reviewed_at is not None else None
+        expires_dt = _timestamp(self.expires_at, "permission expiration timestamp") if self.expires_at is not None else None
+        if reviewed_dt is not None and expires_dt is not None and expires_dt <= reviewed_dt:
+            raise ValueError("Permission expiration timestamp must follow review timestamp")
+
+    def is_expired(self, at: datetime | None = None) -> bool:
+        if self.expires_at is None:
+            return False
+        ref = at or datetime.now(timezone.utc)
+        return _timestamp(self.expires_at, "permission expiration timestamp") <= ref
+
+    def permits_field(self, field: str | None = None, scope_tags: Iterable[str] = ()) -> bool:
+        if not self.field_scope or field is None:
+            return True
+        if field in self.field_scope:
+            return True
+        return any(tag in self.field_scope for tag in scope_tags)
+
+    def is_active(
+        self,
+        *,
+        at: datetime | None = None,
+        field: str | None = None,
+        scope_tags: Iterable[str] = (),
+    ) -> bool:
+        return self.status == "allowed" and not self.is_expired(at) and self.permits_field(field, scope_tags)
+
+
+def _decision_entry_active(
+    decision: PermissionDecision | Mapping[str, Any] | None,
+    *,
+    at: datetime | None = None,
+    field: str | None = None,
+    scope_tags: Iterable[str] = (),
+) -> bool:
+    if decision is None:
+        return False
+    if isinstance(decision, PermissionDecision):
+        return decision.is_active(at=at, field=field, scope_tags=scope_tags)
+    if not isinstance(decision, Mapping) or decision.get("status") != "allowed":
+        return False
+    expires_raw = decision.get("expires_at")
+    if expires_raw is not None:
+        try:
+            expires_dt = _timestamp(str(expires_raw), "permission expiration timestamp")
+        except ValueError:
+            return False
+        if expires_dt <= (at or datetime.now(timezone.utc)):
+            return False
+    raw_scope = decision.get("field_scope")
+    if raw_scope:
+        if not isinstance(raw_scope, (tuple, list)):
+            return False
+        if field is not None and field not in raw_scope and not any(tag in raw_scope for tag in scope_tags):
+            return False
+    return True
+
+
+def check_permission_decisions(
+    decisions: Mapping[str, Any] | None,
+    use: str,
+    *,
+    field: str | None = None,
+    scope_tags: Iterable[str] = (),
+    at: datetime | None = None,
+) -> bool:
+    """Resolve permission use fail-closed, enforcing expiry, scope, and explicit conflicts."""
+    if not decisions:
+        return False
+    has_granular = any(key in decisions for key in GRANULAR_PERMISSION_USES)
+    target = decisions.get(use)
+    if target is None:
+        if use in _LEGACY_FALLBACKS and not has_granular:
+            target = decisions.get(_LEGACY_FALLBACKS[use])
+        if target is None:
+            return False
+    if not _decision_entry_active(target, at=at, field=field, scope_tags=scope_tags):
+        return False
+    for companion in _CONFLICTING_EQUIVALENTS.get(use, ()):
+        if companion not in decisions:
+            continue
+        comp = decisions[companion]
+        comp_status = comp.status if isinstance(comp, PermissionDecision) else (
+            comp.get("status") if isinstance(comp, Mapping) else None
+        )
+        if comp_status in {"denied", "uncertain"} or (
+            comp_status == "allowed"
+            and not _decision_entry_active(comp, at=at, field=field, scope_tags=scope_tags)
+        ):
+            return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -71,12 +198,33 @@ class SourcePolicy:
         ):
             raise ValueError("Invalid source permission decisions")
 
-    def permits(self, use: str) -> bool:
+    def permits(
+        self,
+        use: str,
+        *,
+        field: str | None = None,
+        scope_tags: Iterable[str] = (),
+        at: datetime | None = None,
+    ) -> bool:
         if self.permissions:
-            decision = self.permissions.get(use)
-            return decision is not None and decision.status == "allowed"
-        operation = {"local_storage": "normalize", "normalization": "normalize", "public_display": "publish"}.get(use)
-        return operation in self.allowed_operations and (use != "public_display" or self.upstream_reviewed)
+            return check_permission_decisions(
+                self.permissions, use, field=field, scope_tags=scope_tags, at=at,
+            )
+        # Preserve legacy fixture-only Step 6C contracts lacking explicit `permissions`
+        # while never permitting media/editorial uses without explicit review.
+        if use in {"media", "media_redistribution", "editorial_content"}:
+            return False
+        operation = {
+            "local_storage": "normalize",
+            "normalization": "normalize",
+            "public_display": "publish",
+            "redistribution": "publish",
+            "factual_spec_citation": "publish",
+            "first_party_catalog_display": "publish",
+            "third_party_redistribution": "publish",
+            "commercial_offers": "publish",
+        }.get(use)
+        return operation in self.allowed_operations and (operation != "publish" or self.upstream_reviewed)
 
     def can_normalize(self) -> bool:
         return "inspect" in self.allowed_operations and all(

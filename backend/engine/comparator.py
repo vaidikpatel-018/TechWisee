@@ -712,6 +712,15 @@ def compare_products(
     prod_b = fetched.get(product_b_id)
     if not prod_a or not prod_b:
         raise ValueError("One or both product IDs were not found.")
+    for prod in (prod_a, prod_b):
+        if (
+            prod.get("is_demo") is False
+            and not prod.get("is_preview_only")
+            and isinstance(prod.get("publication"), dict)
+        ):
+            caps = prod["publication"].get("capabilities") or {}
+            if not caps or caps.get("specification_comparison") is not True:
+                raise ValueError("One or both products are not cleared for specification comparison.")
     if prod_a["category"] != prod_b["category"]:
         raise ValueError("Side-by-side comparison requires two products from the same category.")
 
@@ -813,8 +822,8 @@ def compare_products(
         "rows": rows,
         "key_differences": key_differences[:5],
         "advantages": {
-            "a": {"pros": prod_a["highlights"], "cons": prod_a["caveats"], "spec_leads": a_wins},
-            "b": {"pros": prod_b["highlights"], "cons": prod_b["caveats"], "spec_leads": b_wins},
+            "a": {"pros": prod_a.get("highlights") or [], "cons": prod_a.get("caveats") or [], "spec_leads": a_wins},
+            "b": {"pros": prod_b.get("highlights") or [], "cons": prod_b.get("caveats") or [], "spec_leads": b_wins},
         },
         "practical_considerations": {
             "a": _build_practical_drawbacks(prod_a),

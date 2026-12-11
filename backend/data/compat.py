@@ -14,6 +14,8 @@ Maintains a single authoritative canonical catalog source while deriving:
 """
 
 import copy
+import hashlib
+import json
 from typing import Any, Dict, Tuple
 
 from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
@@ -24,6 +26,13 @@ LEGACY_SCORING_VERSION = "legacy_demo_v1"
 EXTERNAL_CATALOGUE_PREFIX = "ext6k-"
 EXTERNAL_CATALOGUE_METADATA = "external_catalogue"
 EXTERNAL_CATALOGUE_VERSION = "external_catalogue_v1"
+EXTERNAL_CAPABILITY_VERSION = "step8f2_cap_v1"
+
+
+def external_source_key(source_id: str) -> str:
+    canonical = json.dumps(source_id, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("ascii")).hexdigest()
+    return f"external-source:{digest}"
 
 # Explicit mapping from canonical Step 2A field keys to legacy catalog/UI keys
 CANONICAL_TO_LEGACY_KEY_MAP: Dict[str, Dict[str, str]] = {
