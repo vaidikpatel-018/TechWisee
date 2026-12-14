@@ -41,4 +41,9 @@ export const api = {
     requestJson('/api/recommend', { method: 'POST', body: JSON.stringify(payload) }),
   compare: (payload) =>
     requestJson('/api/compare', { method: 'POST', body: JSON.stringify(payload) }),
+  getCollectorPreview: () => requestJson('/api/diagnostic/collector/preview'),
+  collectorRecommend: (payload) =>
+    requestJson('/api/diagnostic/collector/recommend', { method: 'POST', body: JSON.stringify(payload) }),
+  collectorCompare: (payload) =>
+    requestJson('/api/diagnostic/collector/compare', { method: 'POST', body: JSON.stringify(payload) }),
 };

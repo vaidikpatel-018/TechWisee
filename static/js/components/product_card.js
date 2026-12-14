@@ -1,6 +1,14 @@
 import { icon } from '../icons.js';
 import { getCardSpecHighlights } from '../specs.js';
-import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
+import {
+  escapeHtml,
+  formatCollectorPriceState,
+  formatExternalPriceNote,
+  formatINR,
+  formatProductPrice,
+  getProductTitle,
+  store,
+} from '../state.js';
 
 const CATEGORY_NAME_FALLBACK = {
   laptops: 'Laptops',
@@ -40,6 +48,9 @@ export function renderProductCard(product, options = {}) {
   const specHighlights = getCardSpecHighlights(product, 3);
   const categoryName = getCategoryDisplayName(product.category);
   const blurb = summaryText || product.description || '';
+  const imageSrc = product.image || '/static/images/placeholder-product.svg';
+  const collectorState = product.collector_price ? formatCollectorPriceState(product.collector_price) : null;
+  const title = getProductTitle(product);
 
   return `
     <article class="product-card ${isCompared ? 'is-compared' : ''}">
@@ -49,10 +60,10 @@ export function renderProductCard(product, options = {}) {
         data-id="${escapeHtml(product.id)}"
         role="button"
         tabindex="0"
-        aria-label="Inspect details for ${escapeHtml(product.full_name)}"
+        aria-label="Inspect details for ${escapeHtml(title)}"
       >
-        <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.full_name)}" loading="lazy" />
-        ${badge ? `<span class="product-card-badge">${escapeHtml(badge)}</span>` : ''}
+        <img src="${escapeHtml(imageSrc)}" alt="${escapeHtml(title)}" loading="lazy" />
+        ${badge ? `<span class="product-card-badge">${escapeHtml(badge)}</span>` : collectorState ? `<span class="product-card-badge">${escapeHtml(collectorState.badge)}</span>` : ''}
       </div>
 
       <div class="product-card-body">
@@ -70,7 +81,7 @@ export function renderProductCard(product, options = {}) {
 
         <h3 class="product-card-title">
           <button type="button" class="product-card-title-btn" data-action="open-product" data-id="${escapeHtml(product.id)}">
-            ${escapeHtml(product.full_name)}
+            ${escapeHtml(title)}
           </button>
         </h3>
 

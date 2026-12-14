@@ -39,8 +39,8 @@ export function renderFindMyMatch() {
             <h1 class="section-title" style="font-size:clamp(2rem,3.4vw,2.75rem);">
               What are you looking to buy?
             </h1>
-            <p class="section-desc" style="margin-top:10px; max-width:620px;">
-              Pick a category below to start a short, one-question-at-a-time consultation tailored to how you actually use your gear.
+            <p class="section-desc" style="margin-top:8px; max-width:620px;">
+              Choose a category to find your perfect match.
             </p>
           </div>
           <div class="match-hero-aside">
@@ -84,35 +84,20 @@ export function renderFindMyMatch() {
                 <p style="color:var(--ink-secondary); margin:0 0 16px;">${escapeHtml(store.featureErrors.categories)}</p>
                 <button type="button" class="btn btn-primary btn-sm" data-action="retry-categories">Retry Categories</button>
               </div>`
-            : `<div class="categories-grid match-categories-grid">
+            : `<div class="match-categories-grid">
           ${store.categories
-            .map((cat) => {
-              const estSeconds = Math.max(30, Number(cat.question_count || 4) * 10);
-              return `
+            .map(
+              (cat) => `
                 <button
                   type="button"
-                  class="cat-tile match-cat-card"
+                  class="match-category-tile"
                   data-action="start-category"
                   data-category="${escapeHtml(cat.id)}"
                 >
-                  <div class="cat-tile-media">
-                    <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.name)}" loading="lazy" />
-                  </div>
-                  <div class="cat-tile-body">
-                    <div class="cat-tile-top">
-                      <span class="cat-tile-name">${escapeHtml(cat.name)}</span>
-                      <span style="color:var(--ink-muted);">${icon(cat.icon, 18)}</span>
-                    </div>
-                    <div style="font-size:13px; font-weight:600; color:var(--accent);">${escapeHtml(cat.tagline)}</div>
-                    <span class="cat-tile-tagline">${escapeHtml(cat.description)}</span>
-                    <div class="cat-tile-meta">
-                      <span>${cat.question_count} quick questions &middot; ~${estSeconds}s</span>
-                      <span class="cat-editorial-go">Start Guide ${icon('arrow-right', 13)}</span>
-                    </div>
-                  </div>
+                  <span class="match-category-name">${escapeHtml(cat.name)}</span>
                 </button>
-              `;
-            })
+              `
+            )
             .join('')}
         </div>`
         }

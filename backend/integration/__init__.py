@@ -1,0 +1,1 @@
+"""Private TechWisee collector integration."""

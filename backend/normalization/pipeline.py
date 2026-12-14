@@ -18,6 +18,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.categories.spec_schemas import get_category_schema
+from backend.data.compat import format_product_title
 from backend.normalization.parsers import (
     CM_PER_INCH,
     CURRENCY_DEFAULT,
@@ -572,7 +573,7 @@ def normalize_row(
             "brand": brand,
             "model_name": model_name,
             "model_code": model_code,
-            "full_name": model_name if model_name.lower().startswith(brand.lower()) else f"{brand} {model_name}",
+            "full_name": format_product_title(brand, model_name),
         },
         "specs": specs,
         "spec_field_states": field_states,

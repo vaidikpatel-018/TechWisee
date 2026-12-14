@@ -1,5 +1,5 @@
 import { icon } from '../icons.js';
-import { escapeHtml, formatProductPrice, store } from '../state.js';
+import { escapeHtml, formatCollectorPriceState, formatProductPrice, getProductTitle, store } from '../state.js';
 import { renderPhotoCredit } from '../components/product_card.js';
 
 /**
@@ -78,65 +78,6 @@ function getSpecExplanation(categoryId, specKey) {
   return SPEC_HELP_TEXT[categoryId]?.[specKey] || null;
 }
 
-function renderVerdictSection(comp) {
-  const v = comp.verdict || {};
-  const highlights = v.highlights || {};
-
-  return `
-    <div class="verdict-box" aria-labelledby="compare-verdict-title">
-      <div class="verdict-top">
-        <span class="eyebrow verdict-eyebrow"><span class="dot"></span> ${
-          v.tailored_to_user ? 'Personalized Buying Verdict' : 'Buying Verdict'
-        }</span>
-        <h2 id="compare-verdict-title" class="verdict-headline">${escapeHtml(v.headline || '')}</h2>
-        <p class="verdict-summary">${escapeHtml(v.summary || '')}</p>
-      </div>
-
-      ${
-        v.insufficient_info
-          ? ''
-          : `
-        <div class="verdict-highlights">
-          ${
-            highlights.performance
-              ? `<div class="verdict-point">
-                  <span class="verdict-point-label">Performance</span>
-                  <p class="verdict-point-text">${escapeHtml(highlights.performance)}</p>
-                </div>`
-              : ''
-          }
-          ${
-            highlights.value
-              ? `<div class="verdict-point">
-                  <span class="verdict-point-label">Value</span>
-                  <p class="verdict-point-text">${escapeHtml(highlights.value)}</p>
-                </div>`
-              : ''
-          }
-          ${
-            highlights.portability
-              ? `<div class="verdict-point">
-                  <span class="verdict-point-label">${escapeHtml(highlights.portability_label || 'Portability & Fit')}</span>
-                  <p class="verdict-point-text">${escapeHtml(highlights.portability)}</p>
-                </div>`
-              : ''
-          }
-        </div>
-
-        ${
-          v.choose_a || v.choose_b
-            ? `<div class="verdict-buyers">
-                ${v.choose_a ? `<div class="verdict-buyer-item">${escapeHtml(v.choose_a)}</div>` : ''}
-                ${v.choose_b ? `<div class="verdict-buyer-item">${escapeHtml(v.choose_b)}</div>` : ''}
-              </div>`
-            : ''
-        }
-      `
-      }
-    </div>
-  `;
-}
-
 function renderPracticalConsiderations(comp) {
   const notesA = comp.practical_considerations?.a || [];
   const notesB = comp.practical_considerations?.b || [];
@@ -206,7 +147,7 @@ export function renderCompare(categoryProducts = []) {
             <select id="comp-a-select" class="select-input" style="width:100%;" data-action="change-compare-product" data-slot="0">
               ${categoryProducts
                 .map(
-                  (p) => `<option value="${escapeHtml(p.id)}" ${idA === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatProductPrice(p)})</option>`
+                  (p) => `<option value="${escapeHtml(p.id)}" ${idA === p.id ? 'selected' : ''}>${escapeHtml(getProductTitle(p))} (${formatProductPrice(p)})</option>`
                 )
                 .join('')}
             </select>
@@ -216,7 +157,7 @@ export function renderCompare(categoryProducts = []) {
             <select id="comp-b-select" class="select-input" style="width:100%;" data-action="change-compare-product" data-slot="1">
               ${categoryProducts
                 .map(
-                  (p) => `<option value="${escapeHtml(p.id)}" ${idB === p.id ? 'selected' : ''}>${escapeHtml(p.full_name)} (${formatProductPrice(p)})</option>`
+                  (p) => `<option value="${escapeHtml(p.id)}" ${idB === p.id ? 'selected' : ''}>${escapeHtml(getProductTitle(p))} (${formatProductPrice(p)})</option>`
                 )
                 .join('')}
             </select>
@@ -235,15 +176,13 @@ export function renderCompare(categoryProducts = []) {
                   <p style="color:var(--ink-secondary); margin:0;">Select two distinct products above to inspect their side-by-side comparison.</p>
                 </div>`
               : `
-          ${renderVerdictSection(comp)}
-
           <div class="compare-table-wrap">
             <div class="compare-grid-header">
               <div class="compare-cell compare-label">Specification</div>
               <div class="compare-cell compare-product-head">
                 <img
-                  src="${escapeHtml(comp.product_a.image)}"
-                  alt="${escapeHtml(comp.product_a.full_name)}"
+                  src="${escapeHtml(comp.product_a.image || '/static/images/placeholder-product.svg')}"
+                  alt="${escapeHtml(getProductTitle(comp.product_a))}"
                   class="compare-head-img"
                   data-action="open-product"
                   data-id="${escapeHtml(comp.product_a.id)}"
@@ -256,6 +195,10 @@ export function renderCompare(categoryProducts = []) {
                     <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">
                       ${escapeHtml(comp.product_a.model)}
                     </button>
+                    ${comp.collector_prices?.[comp.product_a.id] ? (() => {
+                      const cs = formatCollectorPriceState(comp.collector_prices[comp.product_a.id]);
+                      return `<div class="demo-price-note" style="margin-top:4px;"><strong>${escapeHtml(cs.headline)}</strong> · ${escapeHtml([cs.badge, cs.note, cs.refreshNote, cs.movementNote].filter(Boolean).join(' · '))}</div>`;
+                    })() : ''}
                     ${renderPhotoCredit(comp.product_a)}
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_a.id)}">Details</button>
@@ -263,8 +206,8 @@ export function renderCompare(categoryProducts = []) {
               </div>
               <div class="compare-cell compare-product-head">
                 <img
-                  src="${escapeHtml(comp.product_b.image)}"
-                  alt="${escapeHtml(comp.product_b.full_name)}"
+                  src="${escapeHtml(comp.product_b.image || '/static/images/placeholder-product.svg')}"
+                  alt="${escapeHtml(getProductTitle(comp.product_b))}"
                   class="compare-head-img"
                   data-action="open-product"
                   data-id="${escapeHtml(comp.product_b.id)}"
@@ -277,6 +220,10 @@ export function renderCompare(categoryProducts = []) {
                     <button type="button" class="product-card-title-btn compare-model-title" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">
                       ${escapeHtml(comp.product_b.model)}
                     </button>
+                    ${comp.collector_prices?.[comp.product_b.id] ? (() => {
+                      const cs = formatCollectorPriceState(comp.collector_prices[comp.product_b.id]);
+                      return `<div class="demo-price-note" style="margin-top:4px;"><strong>${escapeHtml(cs.headline)}</strong> · ${escapeHtml([cs.badge, cs.note, cs.refreshNote, cs.movementNote].filter(Boolean).join(' · '))}</div>`;
+                    })() : ''}
                     ${renderPhotoCredit(comp.product_b)}
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm" data-action="open-product" data-id="${escapeHtml(comp.product_b.id)}">Details</button>

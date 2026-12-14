@@ -6,6 +6,7 @@ import {
   escapeHtml,
   formatProductPrice,
   formatExternalPriceNote,
+  getProductTitle,
   persistState,
   resetConsultation,
   sanitizeAnswersForCategory,
@@ -48,6 +49,8 @@ let searchPageDebounceTimer = null;
 let suppressingHashEvent = false;
 let lastRetryFn = null;
 let activeModalProductId = null;
+let activeModalRequestToken = 0;
+let activeCompareToken = 0;
 let modalOpenerEl = null;
 let modalOpenerFallback = null;
 let searchOpenerEl = null;
@@ -248,7 +251,6 @@ function syncUrlHash() {
 function renderHeader() {
   const count = store.compareIds.length;
   const isMatchActive = ['match', 'consult', 'profile', 'results'].includes(store.route);
-  const isExploreActive = ['categories', 'search'].includes(store.route);
   const accountLabel = store.userAccount?.signedIn
     ? store.userAccount.name || 'Profile'
     : 'Sign in';
@@ -262,7 +264,6 @@ function renderHeader() {
 
       <nav class="nav-links" aria-label="Primary navigation">
         <button type="button" class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Home</button>
-        <button type="button" class="nav-item ${isExploreActive ? 'active' : ''}" data-action="go-categories">Explore</button>
         <button type="button" class="nav-item ${isMatchActive ? 'active' : ''}" data-action="go-match">
           Find My Match
         </button>
@@ -294,13 +295,43 @@ function renderHeader() {
         ? `
       <div class="mobile-drawer">
         <button type="button" class="nav-item ${store.route === 'home' ? 'active' : ''}" data-action="go-home">Home</button>
-        <button type="button" class="nav-item ${isExploreActive ? 'active' : ''}" data-action="go-categories">Explore</button>
         <button type="button" class="nav-item ${isMatchActive ? 'active' : ''}" data-action="go-match">Find My Match</button>
         ${store.results ? `<button type="button" class="nav-item ${store.route === 'results' ? 'active' : ''}" data-action="go-results">My Results</button>` : ''}
         <button type="button" class="nav-item ${store.route === 'compare' ? 'active' : ''}" data-action="go-compare">Compare (${count})</button>
         <button type="button" class="btn btn-secondary btn-sm" style="margin-top:6px;" data-action="open-account-modal">
           ${icon('user', 15)} ${escapeHtml(store.userAccount?.signedIn ? `Signed in: ${accountLabel}` : 'Optional Sign In / Saved')}
         </button>
+      </div>
+    `
+        : ''
+    }
+    ${
+      store.collectorPreviewEnabled
+        ? `
+      <div class="preview-mode-bar" role="status" style="background:var(--surface); border-top:1px solid var(--border); padding:8px 0; font-size:12.5px; color:var(--ink-secondary);">
+        <div class="container" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <span><strong>Synthetic Collector Preview</strong> &middot; ${escapeHtml(store.collectorPreviewError || store.collectorPreviewLabel || 'Local synthetic test fixtures only (no real offers or purchase links)')}</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${store.collectorPreviewProducts.length > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-action="toggle-collector-preview">${store.collectorPreviewActive ? 'Hide Synthetic Fixtures' : `Inspect Synthetic Fixtures (${store.collectorPreviewProducts.length})`}</button>` : ''}
+            ${store.collectorPreviewProducts.length >= 2 ? `<button type="button" class="btn btn-ghost btn-sm" data-action="compare-collector-preview">Compare Synthetic Pair</button>` : ''}
+          </div>
+        </div>
+        ${store.collectorPreviewActive && store.collectorPreviewProducts.length > 0 ? `
+          <div class="container" style="margin-top:10px; display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px;">
+            ${store.collectorPreviewProducts.map((fp) => {
+              const note = formatExternalPriceNote(fp);
+              return `
+                <div class="profile-card" style="padding:12px; margin:0; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                  <div>
+                    <div style="font-weight:600; color:var(--ink-primary);">${escapeHtml(getProductTitle(fp))}</div>
+                    <div style="font-size:12px; color:var(--ink-secondary);">${escapeHtml(formatProductPrice(fp))}${note ? ` &middot; ${escapeHtml(note)}` : ''}</div>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" data-action="open-product" data-id="${escapeHtml(fp.id)}">Details</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
       </div>
     `
         : ''
@@ -452,6 +483,22 @@ async function loadProductsData() {
   }
 }
 
+async function loadCollectorPreviewData() {
+  try {
+    const res = await api.getCollectorPreview();
+    store.collectorPreviewLabel = res.label || 'Synthetic Collector Preview';
+    store.collectorPreviewProducts = Array.isArray(res.products) ? res.products : [];
+    store.collectorPreviewError = '';
+    store.collectorPreviewProducts.forEach((p) => {
+      cachedProductsById[p.id] = p;
+      productDetailsById.set(p.id, p);
+    });
+  } catch (err) {
+    store.collectorPreviewProducts = [];
+    store.collectorPreviewError = err.message || 'Collector preview is currently unavailable.';
+  }
+}
+
 async function loadDiscoveriesData() {
   try {
     store.discoveries = await api.getDiscoveries();
@@ -571,6 +618,58 @@ async function runRecommendations(includeRelaxed = false) {
       const catRes = await api.getCategoryDetail(store.activeCategory);
       store.categoryDetail = catRes.category;
     }
+    if (store.collectorPreviewActive && store.collectorPreviewProducts.some((p) => p.category === store.activeCategory)) {
+      const colRes = await api.collectorRecommend({
+        category_id: store.activeCategory,
+        answers: store.answers,
+        mandatory_flags: store.mandatoryFlags,
+      });
+      const previewById = new Map(store.collectorPreviewProducts.map((p) => [p.id, p]));
+      const mappedRecs = (colRes.specification_shortlist || []).map((item) => {
+        const base = previewById.get(item.id) || {
+          id: item.id,
+          full_name: item.model,
+          model: item.model,
+          brand: 'Fixture',
+          category: store.activeCategory,
+          description: 'Synthetic local test fixture for private collector preview.',
+          image: '/static/images/placeholder-product.svg',
+          specs: {},
+          is_demo: false,
+          synthetic: true,
+        };
+        return {
+          ...base,
+          rank: item.rank,
+          reasons: item.reasons || [],
+          compromise_note: item.compromise_note || null,
+          collector_price: colRes.prices?.[item.id] || base.collector_price || null,
+        };
+      });
+      store.results = {
+        synthetic: true,
+        category_id: store.activeCategory,
+        profile: {
+          category_name: getCategoryDisplayName(store.activeCategory),
+          summary: 'Synthetic collector preview shortlist (max 5 candidates)',
+          tags: [],
+          active_constraints: [],
+        },
+        recommendations: mappedRecs,
+        strict_budget_requested: Boolean(colRes.strict_budget_requested),
+        budget_note: colRes.budget_note || '',
+        shortlist_limit: colRes.shortlist_limit || 5,
+        fallback: { triggered: false },
+      };
+      store.profile = store.results.profile;
+      mappedRecs.forEach((p) => {
+        cachedProductsById[p.id] = p;
+      });
+      store.route = 'results';
+      renderMain();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const payload = {
       category_id: store.activeCategory,
       answers: store.answers,
@@ -597,13 +696,31 @@ async function runRecommendations(includeRelaxed = false) {
 }
 
 async function runActiveComparison() {
+  const token = ++activeCompareToken;
   if (store.compareIds.length === 2 && store.compareIds[0] !== store.compareIds[1]) {
+    const previewIds = new Set(store.collectorPreviewProducts.map((p) => p.id));
+    const bothSynthetic =
+      store.collectorPreviewEnabled &&
+      previewIds.has(store.compareIds[0]) &&
+      previewIds.has(store.compareIds[1]);
+    if (bothSynthetic) {
+      const res = await api.collectorCompare({ product_ids: [store.compareIds[0], store.compareIds[1]] });
+      if (token !== activeCompareToken) return;
+      store.comparisonData = {
+        ...res.comparison,
+        collector_prices: res.prices || {},
+        synthetic: true,
+      };
+      return;
+    }
     const answers = store.activeCategory === store.compareCategory ? store.answers : {};
-    store.comparisonData = await api.compare({
+    const comp = await api.compare({
       product_a_id: store.compareIds[0],
       product_b_id: store.compareIds[1],
       answers,
     });
+    if (token !== activeCompareToken) return;
+    store.comparisonData = comp;
   } else {
     store.comparisonData = null;
   }
@@ -646,15 +763,18 @@ async function openComparePage() {
 }
 
 async function openProductModal(productId, openerEl = null) {
+  const requestToken = ++activeModalRequestToken;
   let p = productDetailsById.get(productId);
 
   if (!p) {
     try {
       const response = await api.getProduct(productId);
+      if (requestToken !== activeModalRequestToken) return;
       p = response.product;
       productDetailsById.set(productId, p);
       cachedProductsById[productId] = p;
     } catch (err) {
+      if (requestToken !== activeModalRequestToken) return;
       console.error(`[TechWisee] Failed to load product "${productId}":`, err);
       showModal(
         `
@@ -679,7 +799,7 @@ async function openProductModal(productId, openerEl = null) {
 
   showModal(renderProductDetailModalHtml(p), {
     preserveProductId: p.id,
-    dialogLabel: p.full_name,
+    dialogLabel: getProductTitle(p),
     openerEl,
   });
 }
@@ -833,11 +953,12 @@ function updateSearchBody() {
       .map((p, i) => {
         const isCompared = store.compareIds.includes(p.id);
         const categoryName = getCategoryDisplayName(p.category);
+        const title = getProductTitle(p);
         return `
           <div class="search-row ${i === searchState.activeIdx ? 'active' : ''}" data-action="search-pick" data-id="${escapeHtml(p.id)}">
-            <img class="search-thumb" src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" />
+            <img class="search-thumb" src="${escapeHtml(p.image)}" alt="${escapeHtml(title)}" />
             <div class="search-row-meta">
-              <div class="search-row-title">${escapeHtml(p.full_name)}</div>
+              <div class="search-row-title">${escapeHtml(title)}</div>
               <div class="search-row-sub">
                 <span class="search-row-cat">${escapeHtml(categoryName)}</span> &middot; ${escapeHtml(p.description)}
               </div>
@@ -1208,6 +1329,18 @@ document.addEventListener('click', async (e) => {
     } else if (action === 'go-profile') {
       closeModal(false);
       await loadProfileView();
+    } else if (action === 'toggle-collector-preview') {
+      store.collectorPreviewActive = !store.collectorPreviewActive;
+      renderHeader();
+    } else if (action === 'compare-collector-preview') {
+      if (store.collectorPreviewProducts.length >= 2) {
+        const [first, second] = store.collectorPreviewProducts;
+        store.compareCategory = first.category;
+        store.compareIds = [first.id, second.id];
+        persistState();
+        closeModal(false);
+        await openComparePage();
+      }
     } else if (action === 'go-compare') {
       closeModal(false);
       await openComparePage();
@@ -1654,11 +1787,17 @@ async function init() {
   applyTheme();
   renderFooter();
 
-  await Promise.allSettled([
+  const tasks = [
     loadCategoriesData(),
     loadProductsData(),
     loadDiscoveriesData(),
-  ]);
+  ];
+  if (document.body?.dataset?.collectorPreview === '1') {
+    store.collectorPreviewEnabled = true;
+    tasks.push(loadCollectorPreviewData());
+  }
+
+  await Promise.allSettled(tasks);
 
   if (window.location.hash && window.location.hash !== '#home') {
     try {

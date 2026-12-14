@@ -27,19 +27,37 @@ from backend.repositories import (
     RepositoryContainer,
     RepositoryError,
     create_configured_repositories,
+    create_default_repositories,
     resolve_repositories,
 )
-from backend.repositories.in_memory import InMemoryProductRepository
+from backend.repositories.in_memory import InMemoryOfferRepository, InMemoryPriceHistoryRepository, InMemoryProductRepository
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
 
 
-def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
+def create_app(repositories: Optional[RepositoryContainer] = None, *, collector_preview=None) -> Flask:
     """Create and configure a Flask application backed by `repositories`."""
     application = Flask(__name__, static_folder=STATIC_DIR, template_folder=TEMPLATE_DIR)
     application.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    collector_mode = os.environ.get("TECHWISEE_COLLECTOR_PRICING", "off")
+    if collector_mode not in {"off", "synthetic_preview"} or (collector_mode == "off" and collector_preview is not None):
+        raise ValueError("Invalid collector preview configuration")
+    if collector_mode == "synthetic_preview":
+        if (os.environ.get("TECHWISEE_STORAGE_BACKEND", "memory") != "memory"
+                or os.environ.get("TECHWISEE_CATALOGUE_MODE", "default") != "default"
+                or os.environ.get("TECHWISEE_CATALOGUE_PREVIEW")):
+            raise ValueError("Collector preview requires the default memory catalogue")
+        repositories = repositories or create_default_repositories()
+        if (type(repositories.products) is not InMemoryProductRepository
+                or type(repositories.offers) is not InMemoryOfferRepository
+                or type(repositories.price_history) is not InMemoryPriceHistoryRepository
+                or repositories.products.is_private_preview
+                or repositories.products.get_metadata().get("catalogue_mode") == "real_only"):
+            raise ValueError("Collector preview is isolated from other catalogue modes")
+        from backend.integration.preview import build_preview, register
+        register(application, collector_preview or build_preview(os.environ))
     if repositories is not None:
         container = repositories
         managers = []
@@ -80,7 +98,14 @@ def create_app(repositories: Optional[RepositoryContainer] = None) -> Flask:
 
     @application.route("/")
     def index():
-        return render_template("index.html")
+        host = request.host or ""
+        local_host = host.split("]")[0][1:] if host.startswith("[") else host.split(":")[0]
+        collector_preview_enabled = (
+            "techwisee_collector_preview" in application.extensions
+            and request.remote_addr in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            and local_host in ("localhost", "127.0.0.1", "::1")
+        )
+        return render_template("index.html", collector_preview_enabled=collector_preview_enabled)
 
     @application.route("/static/images/<path:filename>")
     def serve_image(filename: str):
@@ -420,4 +445,9 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True, use_reloader=False, threaded=True)
+    try:
+        app.run(host="127.0.0.1", port=5000, debug=True, use_reloader=False, threaded=True)
+    finally:
+        preview = app.extensions.get("techwisee_collector_preview")
+        if preview is not None:
+            preview.close()

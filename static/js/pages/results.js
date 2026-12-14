@@ -1,7 +1,15 @@
 import { getCategoryDisplayName } from '../components/product_card.js';
 import { icon } from '../icons.js';
 import { formatSpecValue, humanizeSpecKey } from '../specs.js';
-import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
+import {
+  escapeHtml,
+  formatCollectorPriceState,
+  formatExternalPriceNote,
+  formatINR,
+  formatProductPrice,
+  getProductTitle,
+  store,
+} from '../state.js';
 
 function getSpecChips(product, catDetail) {
   const keys = (catDetail && catDetail.spec_highlights) || Object.keys(product.specs).slice(0, 5);
@@ -89,6 +97,7 @@ export function renderResultsCards(res) {
           const chips = getSpecChips(p, store.categoryDetail);
           const rank = p._matchRank;
           const catName = getCategoryDisplayName(p.category);
+          const title = getProductTitle(p);
           return `
             <article class="rec-card ${rank === 1 ? 'rank-1' : ''}">
               <div
@@ -97,9 +106,9 @@ export function renderResultsCards(res) {
                 data-id="${escapeHtml(p.id)}"
                 role="button"
                 tabindex="0"
-                aria-label="View details for ${escapeHtml(p.full_name)}"
+                aria-label="View details for ${escapeHtml(title)}"
               >
-                <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" loading="lazy" />
+                <img src="${escapeHtml(p.image)}" alt="${escapeHtml(title)}" loading="lazy" />
                 <span class="rank-badge ${rank === 1 ? 'top' : ''}">
                   #${rank} ${rank === 1 ? 'Top Match' : 'Match'}
                 </span>
@@ -116,7 +125,7 @@ export function renderResultsCards(res) {
                   </div>
                   <h2 class="rec-title">
                     <button type="button" class="product-card-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
-                      ${escapeHtml(p.full_name)}
+                      ${escapeHtml(title)}
                     </button>
                   </h2>
                   <p class="rec-desc">${escapeHtml(p.description)}</p>
@@ -142,17 +151,22 @@ export function renderResultsCards(res) {
               <div class="rec-aside">
                 <div>
                   <div class="price-block">${formatProductPrice(p)}</div>
-                  ${p.price_resolution?.is_verified_offer
-                    ? `<div class="demo-price-note">Verified Retailer Listing (${escapeHtml(p.price_resolution.retailer || 'External')}${p.price_resolution.last_verified ? ` &middot; Verified ${escapeHtml(p.price_resolution.last_verified)}` : ''})</div>`
-                    : p.is_demo === false
-                      ? `<div class="demo-price-note">${escapeHtml(formatExternalPriceNote(p))}</div>`
-                      : Number.isFinite(p.effective_price ?? p.price) ? `<div class="demo-price-note">${
-                        p.price_resolution?.is_stale_fallback
-                          ? `Demo Reference Price (prior external quote${p.price_resolution.last_verified ? ` dated ${escapeHtml(p.price_resolution.last_verified)}` : ''} stale)`
-                          : p.reference_price_type === 'importer_estimate'
-                            ? 'Estimated Import Price (Demo)'
-                            : 'Demo Reference Price (INR)'
-                      }</div>` : ''}
+                  ${p.collector_price
+                    ? (() => {
+                        const cs = formatCollectorPriceState(p.collector_price);
+                        return `<div class="demo-price-note">${escapeHtml([cs.badge, cs.note, cs.refreshNote, cs.movementNote].filter(Boolean).join(' · '))}</div>`;
+                      })()
+                    : p.price_resolution?.is_verified_offer
+                      ? `<div class="demo-price-note">Verified Retailer Listing (${escapeHtml(p.price_resolution.retailer || 'External')}${p.price_resolution.last_verified ? ` &middot; Verified ${escapeHtml(p.price_resolution.last_verified)}` : ''})</div>`
+                      : p.is_demo === false
+                        ? `<div class="demo-price-note">${escapeHtml(formatExternalPriceNote(p))}</div>`
+                        : Number.isFinite(p.effective_price ?? p.price) ? `<div class="demo-price-note">${
+                          p.price_resolution?.is_stale_fallback
+                            ? `Demo Reference Price (prior external quote${p.price_resolution.last_verified ? ` dated ${escapeHtml(p.price_resolution.last_verified)}` : ''} stale)`
+                            : p.reference_price_type === 'importer_estimate'
+                              ? 'Estimated Import Price (Demo)'
+                              : 'Demo Reference Price (INR)'
+                        }</div>` : ''}
                 </div>
 
                 <div class="rec-actions">
@@ -169,12 +183,19 @@ export function renderResultsCards(res) {
                   >
                     ${icon(isCompared ? 'check' : 'git-compare', 14)} ${isCompared ? 'In Compare List' : 'Add to Compare'}
                   </button>
-                  ${p.purchase_url && p.is_demo !== false ? `<button
+                  ${p.collector_price && formatCollectorPriceState(p.collector_price).purchaseLink ? `<a
+                    class="btn btn-ghost btn-sm"
+                    href="${escapeHtml(formatCollectorPriceState(p.collector_price).purchaseLink)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    View Retailer Listing ${icon('external-link', 13)}
+                  </a>` : p.purchase_url && p.is_demo !== false ? `<button
                     type="button"
                     class="btn btn-ghost btn-sm"
                     data-action="demo-purchase-link"
                     data-url="${escapeHtml(p.purchase_url)}"
-                    data-name="${escapeHtml(p.full_name)}"
+                    data-name="${escapeHtml(title)}"
                   >
                     Retail Info (Demo) ${icon('external-link', 13)}
                   </button>` : ''}
@@ -290,7 +311,7 @@ export function renderResults() {
                   (p) => `
                   <div class="rec-card">
                     <div class="rec-media" data-action="open-product" data-id="${escapeHtml(p.id)}" role="button" tabindex="0">
-                      <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.full_name)}" />
+                      <img src="${escapeHtml(p.image)}" alt="${escapeHtml(getProductTitle(p))}" />
                       <span class="rank-badge">Preview Only</span>
                     </div>
                     <div class="rec-body">
@@ -298,7 +319,7 @@ export function renderResults() {
                         <span class="rec-brand">${escapeHtml(p.brand)}${p.is_demo === false ? '' : ' &middot; Demo Data'}</span>
                         <h3 class="rec-title">
                           <button type="button" class="product-card-title-btn" data-action="open-product" data-id="${escapeHtml(p.id)}">
-                            ${escapeHtml(p.full_name)}
+                            ${escapeHtml(getProductTitle(p))}
                           </button>
                         </h3>
                         <p class="rec-desc">${escapeHtml(p.description)}</p>
@@ -362,10 +383,11 @@ export function renderResults() {
       <div class="container">
         <div class="results-banner">
           <div>
-            <span class="eyebrow"><span class="dot"></span> ${escapeHtml(profile.persona.title)} &middot; ${res.matched_count} qualified of ${res.total_catalog_count} models</span>
+            <span class="eyebrow"><span class="dot"></span> ${res.synthetic ? 'Synthetic Collector Preview · Shortlist limited to 5 candidates' : `${escapeHtml(profile.persona.title)} &middot; ${res.matched_count} qualified of ${res.total_catalog_count} models`}</span>
             <h1 class="section-title" style="margin-top:6px;">Top ${escapeHtml(profile.category_name)} Recommendations</h1>
+            ${res.synthetic && res.budget_note ? `<p style="color:var(--ink-secondary); margin:6px 0 0;">${escapeHtml(res.budget_note)}</p>` : ''}
             <div class="tag-list" style="margin-top:10px;">
-              <span class="tag">${escapeHtml(profile.purpose_label)}</span>
+              ${profile.purpose_label ? `<span class="tag">${escapeHtml(profile.purpose_label)}</span>` : ''}
               <span class="tag ${profile.budget_strict ? 'tag-strict' : ''}">Budget: ${escapeHtml(profile.budget_label)} (${profile.budget_strict ? 'Strict' : 'Flexible'})</span>
               ${profile.key_priorities.slice(0, 3).map((k) => `<span class="tag tag-optimal">${escapeHtml(k)}</span>`).join('')}
               ${

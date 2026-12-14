@@ -1,6 +1,14 @@
 import { icon } from '../icons.js';
 import { buildTechWiseeVerdict, getGroupedSpecifications } from '../specs.js';
-import { escapeHtml, formatExternalPriceNote, formatINR, formatProductPrice, store } from '../state.js';
+import {
+  escapeHtml,
+  formatCollectorPriceState,
+  formatExternalPriceNote,
+  formatINR,
+  formatProductPrice,
+  getProductTitle,
+  store,
+} from '../state.js';
 import { getCategoryDisplayName, renderPhotoCredit } from './product_card.js';
 
 function renderSpecsSection(product, categoryName) {
@@ -126,6 +134,8 @@ export function renderProductDetailModalHtml(product) {
   const isFav = store.favorites.includes(product.id);
   const isCompared = store.compareIds.includes(product.id);
   const isSvg = String(product.image || '').endsWith('.svg');
+  const imageSrc = product.image || '/static/images/placeholder-product.svg';
+  const collectorState = product.collector_price ? formatCollectorPriceState(product.collector_price) : null;
 
   return `
     <div class="modal-card pd-modal" tabindex="-1">
@@ -134,6 +144,7 @@ export function renderProductDetailModalHtml(product) {
           <span>${escapeHtml(product.brand)}</span>
           <span class="pd-sep" aria-hidden="true">/</span>
           <span>${escapeHtml(categoryName)}</span>
+          ${collectorState ? `<span class="pd-rating-inline"><span class="pd-rating-disclosure">${escapeHtml(collectorState.badge)}</span></span>` : ''}
           ${Number.isFinite(product.rating) ? `<span class="pd-rating-inline"
             ${product.is_demo === false ? '' : 'title="Illustrative catalogue rating — not verified customer reviews"'}>
             <span class="pd-rating-score">${icon('star', 13)}<span>${product.rating}</span></span>
@@ -148,7 +159,7 @@ export function renderProductDetailModalHtml(product) {
       <div class="pd-hero">
         <div class="pd-media-col">
           <div class="pd-media-frame">
-            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.image_attribution?.caption || `${product.full_name} — representative ${categoryName} category artwork`)}" />
+            <img src="${escapeHtml(imageSrc)}" alt="${escapeHtml(product.image_attribution?.caption || `${product.full_name} — representative ${categoryName} category artwork`)}" />
           </div>
           <div class="pd-media-caption">
             ${icon('image', 13)}
@@ -167,13 +178,15 @@ export function renderProductDetailModalHtml(product) {
         <div class="pd-summary-col">
           <div>
             <div class="pd-brand-line">${escapeHtml(product.brand)} &middot; ${escapeHtml(categoryName)}</div>
-            <h2 id="modal-dialog-title" class="pd-title">${escapeHtml(product.full_name)}</h2>
+            <h2 id="modal-dialog-title" class="pd-title">${escapeHtml(getProductTitle(product))}</h2>
 
             <div class="pd-price-block">
               <div class="pd-price-main">${formatProductPrice(product)}</div>
-              ${product.is_demo === false
-                ? `<div class="pd-price-meta">${escapeHtml(formatExternalPriceNote(product))} &middot; ${escapeHtml(product.data_source)}</div>`
-                : Number.isFinite(product.price) ? `<div class="pd-price-meta">
+              ${collectorState
+                ? `<div class="pd-price-meta">${escapeHtml([collectorState.note, collectorState.refreshNote, collectorState.movementNote].filter(Boolean).join(' · '))}</div>`
+                : product.is_demo === false
+                  ? `<div class="pd-price-meta">${escapeHtml(formatExternalPriceNote(product))} &middot; ${escapeHtml(product.data_source || 'External')}</div>`
+                  : Number.isFinite(product.price) ? `<div class="pd-price-meta">
                 ${product.reference_price_type === 'importer_estimate' ? 'Demo Import Estimate' : 'Demo Reference Price'}
                 &middot; ${escapeHtml(product.data_source)}${product.last_updated ? ` (Updated ${escapeHtml(product.last_updated)}${product.reference_price_verification === 'verified' ? '' : ' &middot; Unverified'})` : ''}
               </div>` : ''}
@@ -218,12 +231,20 @@ export function renderProductDetailModalHtml(product) {
                 <span>${isFav ? 'Saved' : 'Save Product'}</span>
               </button>
 
-              ${product.purchase_url && product.is_demo !== false ? `<button
+              ${collectorState?.purchaseLink ? `<a
+                class="btn btn-ghost btn-sm pd-btn-retail"
+                href="${escapeHtml(collectorState.purchaseLink)}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>View Retailer Listing</span>
+                ${icon('external-link', 13)}
+              </a>` : product.purchase_url && product.is_demo !== false ? `<button
                 type="button"
                 class="btn btn-ghost btn-sm pd-btn-retail"
                 data-action="demo-purchase-link"
                 data-url="${escapeHtml(product.purchase_url)}"
-                data-name="${escapeHtml(product.full_name)}"
+                data-name="${escapeHtml(getProductTitle(product))}"
               >
                 <span>Retail Info (Demo)</span>
                 ${icon('external-link', 13)}

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.categories.registry import CATEGORIES
 from backend.categories.spec_schemas import get_category_schema
-from backend.data.compat import build_legacy_specs_view
+from backend.data.compat import build_legacy_specs_view, format_product_title
 from backend.normalization.external_catalogue import map_catalogue, mapping_preview
 from backend.normalization.ingestion import _digest
 from backend.normalization.parsers import normalize_category, parse_megapixels, parse_watts_rms
@@ -628,11 +628,7 @@ def run_public_beta_dry_run(
 
 
 def _product_full_name(brand: str, name: str) -> str:
-    clean_brand = (brand or "").strip()
-    clean_name = (name or "").strip()
-    if clean_brand and clean_name.lower().startswith(clean_brand.lower()):
-        return clean_name
-    return f"{clean_brand} {clean_name}".strip()
+    return format_product_title(brand, name)
 
 
 def _format_preview_description(record: Dict[str, Any], cat_name: str) -> str:

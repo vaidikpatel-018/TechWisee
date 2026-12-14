@@ -16,7 +16,8 @@ Maintains a single authoritative canonical catalog source while deriving:
 import copy
 import hashlib
 import json
-from typing import Any, Dict, Tuple
+import re
+from typing import Any, Dict, Optional, Tuple
 
 from backend.categories.spec_schemas import EXTERNAL_CATEGORY_SPEC_SCHEMAS
 
@@ -99,6 +100,29 @@ def build_legacy_specs_view(canonical: Dict[str, Any]) -> Dict[str, Any]:
     return compat_specs
 
 
+def format_product_title(brand: Optional[str], name: Optional[str]) -> str:
+    """
+    Format a product display title from brand and model/name without duplicating
+    a leading brand name (case-insensitive, whitespace-normalized, word-boundary safe).
+    """
+    clean_brand = " ".join(str(brand or "").split())
+    clean_name = " ".join(str(name or "").split())
+    if not clean_name:
+        return clean_brand
+    if not clean_brand:
+        return clean_name
+
+    escaped_brand = re.escape(clean_brand)
+    dup_pattern = re.compile(rf"^{escaped_brand}\s+(?={escaped_brand}(?:$|\W))", re.IGNORECASE)
+    while dup_pattern.match(clean_name):
+        clean_name = dup_pattern.sub("", clean_name, count=1).lstrip()
+
+    leading_pattern = re.compile(rf"^{escaped_brand}(?:$|\W)", re.IGNORECASE)
+    if leading_pattern.match(clean_name):
+        return clean_name
+    return f"{clean_brand} {clean_name}"
+
+
 def serialize_product(canonical: Dict[str, Any]) -> Dict[str, Any]:
     """
     Produce an isolated API- and engine-ready serialized product dictionary from a
@@ -107,6 +131,8 @@ def serialize_product(canonical: Dict[str, Any]) -> Dict[str, Any]:
     the canonical source of truth through shared nested dicts or lists.
     """
     serialized = copy.deepcopy(canonical)
+    raw_name = serialized.get("model") or serialized.get("full_name") or serialized.get("name") or ""
+    serialized["full_name"] = format_product_title(serialized.get("brand"), raw_name)
     serialized["specs"] = build_legacy_specs_view(serialized)
     return serialized
 

@@ -185,6 +185,23 @@ Step 4C transfers the canonical Python demonstration datasets into PostgreSQL cl
 - **Provenance supersession**. Rollback refuses when a provenance row in the seed points to a superseding row or when external provenance references the seed's provenance. The same-field foreign key and per-run uniqueness make a linked row pair ineligible for deletion as a single seed. Rollback locks the seed variants and provenance before checking dependent records so new foreign-key references cannot enter between the checks and deletion.
 - **CLI results**. Successful operations return exit code `0` and JSON on stdout. Database configuration, connection, and SQL errors return exit code `1` and a JSON error on stderr with the `error` and `message` fields. A completed dry run with conflicts, verification with discrepancies, or rollback preview with blockers returns exit code `2` and its normal JSON report on stdout.
 
+## Stage 6B private collector preview
+
+`TECHWISEE_COLLECTOR_PRICING` defaults to `off`. The optional `synthetic_preview` mode requires the default memory catalogue. It adds two loopback-only diagnostic endpoints and leaves existing public routes on their normal repositories. Use a trusted local collector checkout and the provided synthetic crosswalk. Bind the dev server to loopback and stop it when finished.
+
+```powershell
+$env:TECHWISEE_STORAGE_BACKEND = 'memory'
+$env:TECHWISEE_COLLECTOR_PRICING = 'synthetic_preview'
+$env:TECHWISEE_COLLECTOR_ROOT = 'C:\path\to\techwisee_collector'
+$env:TECHWISEE_COLLECTOR_CROSSWALK = (Resolve-Path 'tests/fixtures/collector_integration/identity.json').Path
+$env:TECHWISEE_COLLECTOR_FIXTURE_AS_OF = '2026-12-12T10:00:00+00:00'
+python -B app.py
+```
+
+POST JSON with `category_id`, optional `answers` and `mandatory_flags` to `/api/diagnostic/collector/recommend`. POST two fixture IDs in `product_ids` to `/api/diagnostic/collector/compare`. A missing collector installation yields an unavailable fixture price. Source observations use a disposable synthetic SQLite file and the Stage 5B reader; no live transport is injected. Stop the preview to release its cache, or set the flag to `off` and restart to remove diagnostic routes.
+
+For catalogue evidence run `python -B -m backend.normalization.external_ingestion_cli --collector-observations <envelope> --synthetic-review`. Review mode blocks write and activation flags. The documented offline suite can regenerate private workbooks. Use a disposable source and private-fixture copy when preserving original artefact bytes.
+
 ## Running Tests & Disposable PostgreSQL Integration Tests
 
 1. **Offline tests**. The explicit offline runner forces the memory backend for discovery, clears the test URL for that process, and blocks Psycopg connections. Plain unittest discovery also skips live PostgreSQL fixtures without their interpreter opt-in.
@@ -307,3 +324,20 @@ python -B -m unittest discover -s tests -p test_ingestion_step6e.py -v
 python -B -m unittest discover -s tests -p test_catalog_migration.py -v
 python -B -m unittest discover -s tests -p test_repositories_step3.py -v
 ```
+
+## Stage 6C private synthetic website preview
+
+Stage 6C completes the default-off loopback-only synthetic website integration (`TECHWISEE_COLLECTOR_PRICING=synthetic_preview`) using the memory-backed catalogue and disposable Stage 5B SQLite cache. Normal public routes remain unchanged when the flag is `off` (default).
+
+- `GET /api/diagnostic/collector/preview` (loopback-only) serves reviewed synthetic fixture products with allowlisted `collector_price` DTOs (`fresh`, `stale_usable`, `expired`, `out_of_stock`, `unavailable`, `refresh` pending, `price_movement`, `purchase_link: null`, `strict_budget_eligible: false`).
+- Frontend `static/js/state.js`, `app.js`, `product_card.js`, `product_modal.js`, `compare.js`, and `results.js` render synthetic preview banners, decimal INR formatting, provisional timestamps, and stale-response cancellation tokens (`activeModalRequestToken`, `activeCompareToken`).
+- Run offline validation: `python -B tests/run_offline.py -v` (with `PYTHONPATH=.venv/step6-verified-deps` if PyYAML is in the local dependency folder).
+
+## Stage 6D engineering checkpoint & feature freeze
+
+Core UI and application feature development is frozen ahead of Stage 7A real-world data acquisition.
+
+- **Centralized product title formatting:** `format_product_title()` ([backend/data/compat.py](backend/data/compat.py)) and `formatProductTitle()` / `getProductTitle()` ([static/js/state.js](static/js/state.js)) prevent duplicated leading brand names across all serialized API payloads, synthetic collector previews, and UI surfaces while preserving canonical records and Step 4C seed checksums.
+- **UI refinements:** Removed the black Personalized Buying Verdict box from the comparison page ([static/js/pages/compare.js](static/js/pages/compare.js)), converted Find My Match category selection to a compact text-only grid ([static/js/pages/find_match.js](static/js/pages/find_match.js)), and removed `Explore` from the top navigation bar ([static/js/app.js](static/js/app.js)) while retaining the underlying category browsing page and homepage Explore Categories section.
+- **Verification:** TechWisee offline suite (`284` tests run, `7` live PostgreSQL tests skipped, `0` failures/errors) and independent collector offline suite (`172` tests run, `0` failures/errors).
+

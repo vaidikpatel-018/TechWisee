@@ -36,6 +36,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", nargs="?", type=Path, help="local reviewed manifest or cached fusion plan")
     parser.add_argument("--public-beta", type=Path, help="derived public-beta integration or resolved directory")
+    parser.add_argument("--collector-observations", type=Path, help="private collector evidence envelope")
+    parser.add_argument("--synthetic-review", action="store_true", help="review synthetic evidence without staging")
     parser.add_argument("--cache", type=Path, help="existing cache for a fusion plan")
     parser.add_argument("--publication-licence", help="applicable licence for the proposed output")
     modes = parser.add_mutually_exclusive_group()
@@ -46,6 +48,19 @@ def main(argv=None):
     parser.add_argument("--confirm-rollback", action="store_true", help="explicit confirmation required for --rollback")
     parser.add_argument("--target-db", help="exact database name for an explicit write operation")
     args = parser.parse_args(argv)
+    if args.collector_observations is not None or args.synthetic_review:
+        if (args.collector_observations is None or not args.synthetic_review or args.manifest or args.public_beta
+                or args.cache or args.publication_licence or args.stage or args.activate or args.rollback
+                or args.rollback_preview or args.target_db or args.confirm_rollback):
+            parser.error("Collector evidence requires its own explicit synthetic review without write flags.")
+        from backend.normalization.collector_observations import review_fixture
+        try:
+            result = review_fixture(args.collector_observations)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            print(json.dumps({"error": "Invalid private collector evidence envelope."}), file=sys.stderr)
+            return 1
+        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0
     if args.manifest is None and args.public_beta is None:
         parser.error("Provide either a manifest path or --public-beta DIR.")
     mode = (

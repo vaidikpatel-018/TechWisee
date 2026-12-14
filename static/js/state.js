@@ -38,6 +38,11 @@ const defaultState = {
   featureErrors: {},
   previewMode: false,
   previewLabel: '',
+  collectorPreviewEnabled: false,
+  collectorPreviewActive: false,
+  collectorPreviewLabel: '',
+  collectorPreviewProducts: [],
+  collectorPreviewError: '',
 };
 
 function loadSaved() {
@@ -120,13 +125,165 @@ export function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function formatProductTitle(brand, name) {
+  const cleanBrand = String(brand ?? '').trim().replace(/\s+/g, ' ');
+  let cleanName = String(name ?? '').trim().replace(/\s+/g, ' ');
+  if (!cleanName) return cleanBrand;
+  if (!cleanBrand) return cleanName;
+
+  const escapedBrand = escapeRegExp(cleanBrand);
+  const dupPattern = new RegExp(`^${escapedBrand}\\s+(?=${escapedBrand}(?:$|[^\\p{L}\\p{N}_]))`, 'iu');
+  while (dupPattern.test(cleanName)) {
+    cleanName = cleanName.replace(dupPattern, '').trimStart();
+  }
+
+  const leadingPattern = new RegExp(`^${escapedBrand}(?:$|[^\\p{L}\\p{N}_])`, 'iu');
+  if (leadingPattern.test(cleanName)) {
+    return cleanName;
+  }
+  return `${cleanBrand} ${cleanName}`;
+}
+
+export function getProductTitle(product) {
+  if (!product || typeof product !== 'object') return '';
+  const rawName = product.full_name || product.model || product.name || '';
+  return formatProductTitle(product.brand, rawName);
+}
+
 export function formatINR(amount) {
   if (!Number.isFinite(amount)) return 'Price unavailable';
   const num = Math.round(amount);
   return `₹${num.toLocaleString('en-IN')}`;
 }
 
+export function formatINRDecimalString(priceStr) {
+  if (typeof priceStr !== 'string' || !/^(?:0|[1-9][0-9]{0,9})\.[0-9]{2}$/.test(priceStr) || priceStr === '0.00') {
+    return 'Price unavailable';
+  }
+  const [wholePart, paisePart] = priceStr.split('.');
+  const formattedWhole = Number(wholePart).toLocaleString('en-IN');
+  return paisePart === '00' ? `₹${formattedWhole}` : `₹${formattedWhole}.${paisePart}`;
+}
+
+function formatCollectorTimestamp(iso) {
+  if (typeof iso !== 'string' || !iso) return '';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+}
+
+const COLLECTOR_UNAVAILABLE_NOTES = {
+  expired_evidence: 'Last checked price expired and could not be refreshed.',
+  permission_denied: 'Price display is currently withheld.',
+  queue_full: 'Price check is busy. Please try again shortly.',
+  timeout: 'Price check timed out. Please try again shortly.',
+  refresh_wait_timeout: 'Price check timed out. Please try again shortly.',
+  no_cached_price: 'No current listing price is available.',
+  no_eligible_source: 'No eligible listing source is available.',
+  unresolved_mapping: 'Exact listing mapping is not yet resolved.',
+  out_of_stock: 'Currently out of stock at this seller.',
+};
+
+export function formatCollectorPriceState(dto) {
+  if (!dto || typeof dto !== 'object' || dto.schema_version !== 1) {
+    return {
+      headline: 'Price unavailable',
+      badge: 'Unavailable',
+      note: 'Price information is currently unavailable.',
+      movementNote: '',
+      refreshNote: '',
+      purchaseLink: null,
+      isProvisional: false,
+      isUnavailable: true,
+      isSynthetic: true,
+    };
+  }
+  const isSynthetic = dto.synthetic === true;
+  const refreshPending = ['queued', 'joined', 'waiting'].includes(dto.refresh);
+  const refreshNote = refreshPending ? 'Price refresh in progress' : '';
+  const checkedAt = formatCollectorTimestamp(dto.last_checked_at);
+  const sellerLabel = [dto.seller, dto.retailer].filter(Boolean).join(' · ');
+  const purchaseLink =
+    typeof dto.purchase_link === 'string' && dto.purchase_link.startsWith('https://') && !isSynthetic
+      ? dto.purchase_link
+      : null;
+
+  if (dto.availability === 'out_of_stock') {
+    return {
+      headline: 'Out of stock',
+      badge: 'Out of stock',
+      note: COLLECTOR_UNAVAILABLE_NOTES.out_of_stock,
+      movementNote: '',
+      refreshNote,
+      purchaseLink: null,
+      isProvisional: false,
+      isUnavailable: true,
+      isSynthetic,
+    };
+  }
+
+  if (dto.freshness === 'expired' || dto.unavailable_reason === 'expired_evidence' || !dto.price) {
+    const reasonKey = dto.freshness === 'expired' ? 'expired_evidence' : dto.unavailable_reason;
+    return {
+      headline: 'Price unavailable',
+      badge: reasonKey === 'expired_evidence' ? 'Expired' : 'Unavailable',
+      note: COLLECTOR_UNAVAILABLE_NOTES[reasonKey] || 'Price temporarily unavailable.',
+      movementNote: '',
+      refreshNote,
+      purchaseLink: null,
+      isProvisional: false,
+      isUnavailable: true,
+      isSynthetic,
+    };
+  }
+
+  const formattedPrice = formatINRDecimalString(dto.price);
+  if (formattedPrice === 'Price unavailable') {
+    return {
+      headline: 'Price unavailable',
+      badge: 'Unavailable',
+      note: 'Price temporarily unavailable.',
+      movementNote: '',
+      refreshNote,
+      purchaseLink: null,
+      isProvisional: false,
+      isUnavailable: true,
+      isSynthetic,
+    };
+  }
+
+  const isStale = dto.freshness === 'stale_usable' || dto.provisional === true;
+  const movementMap = {
+    increased: 'Price increased since last comparable check',
+    decreased: 'Price decreased since last comparable check',
+    unchanged: 'Price unchanged since last comparable check',
+    insufficient_history: 'Not enough comparable price history yet',
+  };
+  const movementNote = movementMap[dto.price_movement] || '';
+  const prefix = isSynthetic ? 'Synthetic test price' : 'Verified price';
+  const note = isStale
+    ? `Provisional ${isSynthetic ? 'synthetic ' : ''}price${checkedAt ? ` · Last checked ${checkedAt}` : ''}${sellerLabel ? ` · ${sellerLabel}` : ''}`
+    : `${prefix}${sellerLabel ? ` · ${sellerLabel}` : ''}${checkedAt ? ` · Checked ${checkedAt}` : ''}`;
+
+  return {
+    headline: formattedPrice,
+    badge: isStale ? 'Provisional' : isSynthetic ? 'Synthetic · Fresh' : 'Fresh',
+    note,
+    movementNote,
+    refreshNote,
+    purchaseLink,
+    isProvisional: isStale,
+    isUnavailable: false,
+    isSynthetic,
+  };
+}
+
 export function formatProductPrice(product) {
+  if (product?.collector_price) return formatCollectorPriceState(product.collector_price).headline;
   if (product.is_preview_only) return formatINR(product.price);
   if (product.is_demo === false) {
     const caps = product.publication?.capabilities || {};
@@ -140,6 +297,10 @@ export function formatProductPrice(product) {
 }
 
 export function formatExternalPriceNote(product) {
+  if (product?.collector_price) {
+    const state = formatCollectorPriceState(product.collector_price);
+    return [state.note, state.refreshNote, state.movementNote].filter(Boolean).join(' · ');
+  }
   if (!product || product.is_demo !== false) return '';
   if (product.is_preview_only) {
     const parts = [];

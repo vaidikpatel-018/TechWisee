@@ -1,0 +1,200 @@
+{
+  "evidence_mode": "synthetic",
+  "producer_revision": "stage6b-fixture-v1",
+  "captured_at": "2026-12-12T10:00:00+00:00",
+  "records": [
+    {
+      "record_id": "fixture-monitors",
+      "category": "monitors",
+      "brand": "Fixture Labs",
+      "model": "Fixture Monitors",
+      "identity_scope": "family",
+      "fields": [
+        {
+          "field": "size_in",
+          "raw": "23.8 in",
+          "normalized": 23.8,
+          "unit": "in",
+          "qualifier": null,
+          "state": "present",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:monitors",
+          "source_url": "https://fixture-evidence.test/monitors",
+          "snapshot_sha256": "e5c19e68e5a39343e18fba64c2e2ab1d85a07554aeac4bce73cd24fbd40b1125",
+          "locator": "fixture/monitors/size_in",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "panel_type",
+          "raw": null,
+          "normalized": null,
+          "unit": null,
+          "qualifier": null,
+          "state": "missing",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:monitors",
+          "source_url": "https://fixture-evidence.test/monitors",
+          "snapshot_sha256": "e5c19e68e5a39343e18fba64c2e2ab1d85a07554aeac4bce73cd24fbd40b1125",
+          "locator": "fixture/monitors/panel_type",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "record_id": "fixture-cameras",
+      "category": "cameras",
+      "brand": "Fixture Labs",
+      "model": "Fixture Cameras",
+      "identity_scope": "family",
+      "fields": [
+        {
+          "field": "video_modes",
+          "raw": [
+            {
+              "fps": 60,
+              "width": 3840,
+              "height": 2160,
+              "licensed": true,
+              "crop": "APS-C"
+            }
+          ],
+          "normalized": [
+            {
+              "fps": 60,
+              "width": 3840,
+              "height": 2160,
+              "licensed": true,
+              "crop": "APS-C"
+            }
+          ],
+          "unit": null,
+          "qualifier": "licensed_only",
+          "state": "present",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:cameras",
+          "source_url": "https://fixture-evidence.test/cameras",
+          "snapshot_sha256": "fa4d296d6b50f67bcb5b51822d7e9ffdb779ea24cf226c73b7c90e4f3f028726",
+          "locator": "fixture/cameras/video_modes",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "video_label",
+          "raw": null,
+          "normalized": null,
+          "unit": null,
+          "qualifier": null,
+          "state": "not_applicable",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:cameras",
+          "source_url": "https://fixture-evidence.test/cameras",
+          "snapshot_sha256": "fa4d296d6b50f67bcb5b51822d7e9ffdb779ea24cf226c73b7c90e4f3f028726",
+          "locator": "fixture/cameras/video_label",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "record_id": "fixture-laptops",
+      "category": "laptops",
+      "brand": "Fixture Labs",
+      "model": "Fixture Laptops",
+      "identity_scope": "family",
+      "fields": [
+        {
+          "field": "ram_gb",
+          "raw": "32 GB supported",
+          "normalized": 32,
+          "unit": "GB",
+          "qualifier": "maximum_supported",
+          "state": "present",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:laptops",
+          "source_url": "https://fixture-evidence.test/laptops",
+          "snapshot_sha256": "255507591253b5d4ab20c219c09e879eb88e5507eaf2d74eb255febb5c77577c",
+          "locator": "fixture/laptops/ram_gb",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "ram_expandable_max_gb",
+          "raw": "32 GB supported",
+          "normalized": 32,
+          "unit": "GB",
+          "qualifier": "maximum_supported",
+          "state": "present",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:laptops",
+          "source_url": "https://fixture-evidence.test/laptops",
+          "snapshot_sha256": "255507591253b5d4ab20c219c09e879eb88e5507eaf2d74eb255febb5c77577c",
+          "locator": "fixture/laptops/ram_expandable_max_gb",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "storage_gb",
+          "raw": [
+            256,
+            512
+          ],
+          "normalized": null,
+          "unit": "GB",
+          "qualifier": "available_options",
+          "state": "multiple_options",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:laptops",
+          "source_url": "https://fixture-evidence.test/laptops",
+          "snapshot_sha256": "255507591253b5d4ab20c219c09e879eb88e5507eaf2d74eb255febb5c77577c",
+          "locator": "fixture/laptops/storage_gb",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "battery_wh",
+          "raw": [
+            48,
+            57
+          ],
+          "normalized": null,
+          "unit": "Wh",
+          "qualifier": "conditional",
+          "state": "conflicting",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:laptops",
+          "source_url": "https://fixture-evidence.test/laptops",
+          "snapshot_sha256": "255507591253b5d4ab20c219c09e879eb88e5507eaf2d74eb255febb5c77577c",
+          "locator": "fixture/laptops/battery_wh",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        },
+        {
+          "field": "is_upgradeable",
+          "raw": false,
+          "normalized": false,
+          "unit": null,
+          "qualifier": null,
+          "state": "present",
+          "verification": "synthetic_fixture",
+          "identity_scope": "family",
+          "source_id": "synthetic:laptops",
+          "source_url": "https://fixture-evidence.test/laptops",
+          "snapshot_sha256": "255507591253b5d4ab20c219c09e879eb88e5507eaf2d74eb255febb5c77577c",
+          "locator": "fixture/laptops/is_upgradeable",
+          "permission_scope": "synthetic_private_review",
+          "checked_at": "2026-12-12T09:00:00+00:00"
+        }
+      ]
+    }
+  ]
+}

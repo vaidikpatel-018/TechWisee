@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "states": [
+    {
+      "name": "fresh_price",
+      "dto": {
+        "schema_version": 1,
+        "synthetic": true,
+        "price": "105499.00",
+        "reference_price": null,
+        "currency": "INR",
+        "retailer": "retail-laptop.test",
+        "seller": "fixture shop",
+        "listing_id": "fixture-listing",
+        "market": "IN",
+        "availability": "in_stock",
+        "last_checked_at": "2026-12-12T06:00:00+00:00",
+        "freshness": "fresh",
+        "refresh": "idle",
+        "verification": "synthetic_preview",
+        "price_movement": "unchanged",
+        "purchase_link": null,
+        "strict_budget_eligible": false,
+        "provisional": false,
+        "unavailable_reason": null
+      },
+      "expected_headline": "₹1,05,499",
+      "expected_badge": "Synthetic · Fresh",
+      "expected_provisional": false,
+      "expected_unavailable": false
+    },
+    {
+      "name": "stale_price_with_paise_and_decrease",
+      "dto": {
+        "schema_version": 1,
+        "synthetic": true,
+        "price": "799.51",
+        "reference_price": null,
+        "currency": "INR",
+        "retailer": "retail-laptop.test",
+        "seller": "fixture shop",
+        "listing_id": "fixture-listing",
+        "market": "IN",
+        "availability": "in_stock",
+        "last_checked_at": "2026-12-11T10:00:00+00:00",
+        "freshness": "stale_usable",
+        "refresh": "queued",
+        "verification": "synthetic_preview",
+        "price_movement": "decreased",
+        "purchase_link": null,
+        "strict_budget_eligible": false,
+        "provisional": true,
+        "unavailable_reason": null
+      },
+      "expected_headline": "₹799.51",
+      "expected_badge": "Provisional",
+      "expected_provisional": true,
+      "expected_unavailable": false
+    },
+    {
+      "name": "expired_price_hidden",
+      "dto": {
+        "schema_version": 1,
+        "synthetic": true,
+        "price": null,
+        "reference_price": null,
+        "currency": "INR",
+        "availability": "unavailable",
+        "last_checked_at": "2026-12-09T10:00:00+00:00",
+        "freshness": "expired",
+        "refresh": "timeout",
+        "verification": "unverified",
+        "price_movement": "insufficient_history",
+        "purchase_link": null,
+        "strict_budget_eligible": false,
+        "provisional": false,
+        "unavailable_reason": "expired_evidence"
+      },
+      "expected_headline": "Price unavailable",
+      "expected_badge": "Expired",
+      "expected_provisional": false,
+      "expected_unavailable": true
+    },
+    {
+      "name": "out_of_stock",
+      "dto": {
+        "schema_version": 1,
+        "synthetic": true,
+        "price": null,
+        "reference_price": null,
+        "currency": "INR",
+        "availability": "out_of_stock",
+        "last_checked_at": "2026-12-12T09:00:00+00:00",
+        "freshness": "fresh",
+        "refresh": "idle",
+        "verification": "synthetic_preview",
+        "price_movement": "insufficient_history",
+        "purchase_link": null,
+        "strict_budget_eligible": false,
+        "provisional": false,
+        "unavailable_reason": "out_of_stock"
+      },
+      "expected_headline": "Out of stock",
+      "expected_badge": "Out of stock",
+      "expected_provisional": false,
+      "expected_unavailable": true
+    },
+    {
+      "name": "unavailable_no_cached_price",
+      "dto": {
+        "schema_version": 1,
+        "synthetic": true,
+        "price": null,
+        "reference_price": null,
+        "currency": "INR",
+        "availability": "unavailable",
+        "last_checked_at": null,
+        "freshness": "unavailable",
+        "refresh": "idle",
+        "verification": "unverified",
+        "price_movement": "insufficient_history",
+        "purchase_link": null,
+        "strict_budget_eligible": false,
+        "provisional": false,
+        "unavailable_reason": "no_cached_price"
+      },
+      "expected_headline": "Price unavailable",
+      "expected_badge": "Unavailable",
+      "expected_provisional": false,
+      "expected_unavailable": true
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "evidence_mode": "synthetic",
+  "entries": [
+    {
+      "product_id": "fixture-laptop-a",
+      "name": "Fixture Laptop A",
+      "catalogue": {
+        "category": "laptops",
+        "brand_id": "fixture-labs",
+        "family_id": "fixture-laptop-family",
+        "mpn": "FIX-LAPTOP-IN",
+        "gtin": null,
+        "market": "IN",
+        "material": {
+          "processor": "fixture cpu l1",
+          "gpu": "fixture gpu l2",
+          "ram_gb": 16,
+          "storage_gb": 512,
+          "color": "silver",
+          "battery_wh": 57,
+          "weight_kg": 1.4,
+          "battery_hours": 12
+        }
+      },
+      "observed": {
+        "category": "laptops",
+        "brand_id": "fixture-labs",
+        "family_id": "fixture-laptop-family",
+        "mpn": "FIX-LAPTOP-IN",
+        "gtin": null,
+        "market": "IN",
+        "material": {
+          "processor": "fixture cpu l1",
+          "gpu": "fixture gpu l2",
+          "ram_gb": 16,
+          "storage_gb": 512,
+          "color": "silver",
+          "battery_wh": 57,
+          "weight_kg": 1.4,
+          "battery_hours": 12
+        }
+      },
+      "review": {
+        "scope": "exact_retailer_listing",
+        "evidence": "synthetic:reviewed-byte-fixture",
+        "expires_at": "2027-10-01T00:00:00+00:00",
+        "granted": {
+          "private_preview": true,
+          "recommendations": true,
+          "comparison": true,
+          "history": true
+        }
+      },
+      "listing": {
+        "configuration_id": "7418e270d8cb70b5e080de74d65f16737ac3aeeec0cf921d17f6fcfda7e02c87",
+        "url": "https://retail-laptop.test/a-embedded",
+        "seller": "fixture shop",
+        "listing_id": "fixture-listing",
+        "retailer_id": "fixture-retail",
+        "seller_id": "fixture-shop-id",
+        "item_condition": "new",
+        "currency": "INR"
+      }
+    },
+    {
+      "product_id": "fixture-laptop-b",
+      "name": "Fixture Laptop B",
+      "catalogue": {
+        "category": "laptops",
+        "brand_id": "fixture-labs",
+        "family_id": "fixture-laptop-family",
+        "mpn": "FIX-LAPTOP-B-IN",
+        "gtin": null,
+        "market": "IN",
+        "material": {
+          "processor": "fixture cpu l1",
+          "gpu": "fixture gpu l2",
+          "ram_gb": 32,
+          "storage_gb": 512,
+          "color": "silver",
+          "battery_wh": 57,
+          "weight_kg": 1.4,
+          "battery_hours": 12
+        }
+      },
+      "observed": {
+        "category": "laptops",
+        "brand_id": "fixture-labs",
+        "family_id": "fixture-laptop-family",
+        "mpn": "FIX-LAPTOP-B-IN",
+        "gtin": null,
+        "market": "IN",
+        "material": {
+          "processor": "fixture cpu l1",
+          "gpu": "fixture gpu l2",
+          "ram_gb": 32,
+          "storage_gb": 512,
+          "color": "silver",
+          "battery_wh": 57,
+          "weight_kg": 1.4,
+          "battery_hours": 12
+        }
+      },
+      "review": {
+        "scope": "exact_retailer_listing",
+        "evidence": "synthetic:reviewed-byte-fixture",
+        "expires_at": "2027-10-01T00:00:00+00:00",
+        "granted": {
+          "private_preview": true,
+          "recommendations": true,
+          "comparison": true,
+          "history": true
+        }
+      },
+      "listing": {
+        "configuration_id": "275c6e54ca9a659c5ea25ba79eb19b5143ca4763028729fbb5d8fb0200985161",
+        "url": "https://retail-laptop.test/fixture-unpriced",
+        "seller": "fixture shop",
+        "listing_id": "fixture-unpriced",
+        "retailer_id": "fixture-retail",
+        "seller_id": "fixture-shop-id",
+        "item_condition": "new",
+        "currency": "INR"
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ from backend.data.compat import (
     EXTERNAL_CATALOGUE_VERSION,
     SCHEMA_VERSION_STEP2B,
     external_source_key,
+    format_product_title,
 )
 from backend.db.config import load_ingestion_database_url, load_migration_database_url
 from backend.db.models import (
@@ -259,7 +260,8 @@ def _stage(session, candidate, now):
     if creating:
         variant = ProductVariant(
             id=candidate.variant_id, category_id=category, brand_id=brand.id, family_id=family.id,
-            primary_source_id=source.id, created_by_run_id=run.id, model=model, full_name=f"{brand.canonical_name} {model}",
+            primary_source_id=source.id, created_by_run_id=run.id, model=model,
+            full_name=format_product_title(brand.canonical_name, model),
             image_path="/static/images/placeholder-product.svg", internal_dedup_key=candidate.variant_id,
             is_demo=False, data_origin="external", schema_version=SCHEMA_VERSION_STEP2B,
             schema_normalization_level="detailed_schema_mapped", highlights=[], caveats=[],

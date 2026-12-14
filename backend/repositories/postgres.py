@@ -28,6 +28,7 @@ from backend.data.compat import (
     SCHEMA_VERSION_STEP2B,
     build_legacy_specs_view,
     external_source_key,
+    format_product_title,
 )
 from backend.data.price_radar import RADAR_DISCLOSURE
 from backend.db.eval_policy import assemble_variant_evaluation_payload
@@ -483,7 +484,7 @@ def _serialize_variant_row(
         "category": variant.category_id,
         "brand": brand_name,
         "model": variant.model,
-        "full_name": variant.full_name,
+        "full_name": format_product_title(brand_name, variant.model or variant.full_name),
         "manufacturer_model_number": variant.manufacturer_model_number,
         "mpn": variant.mpn,
         "gtin_14": variant.gtin_14,

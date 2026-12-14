@@ -164,7 +164,7 @@ _BASELINE_CATEGORY_FIELDS: Dict[str, Tuple[SpecFieldDef, ...]] = {
         SpecFieldDef("hdmi_21_ports", "HDMI 2.1 Ports", "int", required=False, allow_zero=True, min_val=0, max_val=8),
     ),
     "monitors": (
-        SpecFieldDef("size_in", "Screen Size", "int", unit="in", required=True, min_val=15, max_val=57),
+        SpecFieldDef("size_in", "Screen Size", "float", unit="in", required=True, min_val=15, max_val=57),
         SpecFieldDef("resolution_label", "Resolution", "str", required=True),
         SpecFieldDef("panel_type", "Panel Type", "str", required=True),
         SpecFieldDef("refresh_hz", "Refresh Rate", "int", unit="Hz", required=True, min_val=50, max_val=540),

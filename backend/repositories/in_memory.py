@@ -15,7 +15,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from backend.data.catalog import CANONICAL_PRODUCTS, DATA_SOURCE, LAST_UPDATED
-from backend.data.compat import SCHEMA_VERSION_STEP2B, build_legacy_specs_view
+from backend.data.compat import SCHEMA_VERSION_STEP2B, build_legacy_specs_view, format_product_title
 from backend.data.price_history import DEMO_PRICE_HISTORY, QUARANTINED_PRICE_HISTORY
 from backend.data.price_radar import (
     DEMO_PRICE_RADAR,
@@ -40,6 +40,9 @@ def _prepare_canonical_pair(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[s
     """Produce isolated canonical-only and legacy-compatible serialized copies once."""
     base = copy.deepcopy(raw)
     base.pop("specs", None)
+    raw_name = base.get("model") or base.get("full_name") or base.get("name") or ""
+    if base.get("brand") is not None or raw_name:
+        base["full_name"] = format_product_title(base.get("brand"), raw_name)
     with_legacy = copy.deepcopy(base)
     if "objective_specs" in with_legacy or "evaluations" in with_legacy:
         with_legacy["specs"] = build_legacy_specs_view(with_legacy)
